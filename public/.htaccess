@@ -1,0 +1,45 @@
+Options -Indexes
+
+<FilesMatch "\.(sqlite|sqlite-wal|sqlite-shm|log|jsonl|enc|sql|bak|md|php~)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order deny,allow
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set X-Frame-Options "SAMEORIGIN"
+    Header set Referrer-Policy "no-referrer"
+</IfModule>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^router\.php$ - [F,L]
+
+    # Zachowaj nagłówek Authorization na serwerach Apache CGI/FastCGI/PHP-FPM
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule ^ - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    # Przekaż żądania API do front-controllera api.php
+    RewriteRule ^api/v1(/.*)?$ api.php [QSA,L]
+
+    # Pozwól serwować istniejące pliki statyczne
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    # Fallback SPA dla tras frontendu
+    RewriteRule ^ index.html [L]
+</IfModule>
+
+# Opcjonalny offload plikow na serwerze LiteSpeed (X-LiteSpeed-Location):
+# W panelu LiteSpeed / OpenLiteSpeed lub vhost skonfiguruj kontekst wewnetrzny (Internal Only):
+#   URI: /_internal_photos/   ->   Location: ../storage/photos/
+#   Accessible: No (Internal Only)
+# Nastepnie ustaw w Ustawieniach aplikacji (lub env PROOFING_LITESPEED_INTERNAL_PREFIX):
+#   /_internal_photos
+# Na hostingu Apache / lokalnym php -S pozostaw pole puste (automatyczny fallback do readfile()).
