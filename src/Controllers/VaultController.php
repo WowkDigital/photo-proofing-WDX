@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace PhotoProofing\Controllers;
 
+use PDO;
 use PhotoProofing\Database;
 use PhotoProofing\Http\ApiException;
 use PhotoProofing\Http\Request;
@@ -11,13 +12,15 @@ use PhotoProofing\Http\Response;
 use PhotoProofing\Security\AuthGuard;
 use PhotoProofing\Security\Session;
 use PhotoProofing\Security\VaultCrypto;
+use PhotoProofing\Services\SettingsService;
 
 final class VaultController
 {
     public function __construct(
         private readonly Database $db,
         private readonly AuthGuard $guard,
-        private readonly Session $session
+        private readonly Session $session,
+        private readonly SettingsService $settings
     ) {
     }
 
@@ -25,6 +28,7 @@ final class VaultController
     {
         $this->guard->requireAdminSessionOnly($request, false);
         $rawKey = $this->requireVaultRawKey();
+        $this->promotePendingKeys($rawKey);
 
         $rows = $this->db->pdo()->query('SELECT key_hash, encrypted_data, iv, tag FROM admin_vault')->fetchAll();
         $keys = [];
@@ -113,5 +117,50 @@ final class VaultController
             throw new ApiException(409, 'VAULT_LOCKED', 'Nieprawidłowy klucz sejfu w sesji.');
         }
         return $raw;
+    }
+
+    private function promotePendingKeys(string $rawVaultKey): void
+    {
+        $pending = $this->db->pdo()->query('SELECT key_hash, encrypted_data, iv, tag FROM pending_vault_keys')->fetchAll();
+        if ($pending === []) {
+            return;
+        }
+
+        $vaultSalt = $this->settings->get('VAULT_SALT');
+        $adminHash = $this->settings->get('ADMIN_PASSWORD_HASH');
+        if ($vaultSalt === '' || $adminHash === '') {
+            return;
+        }
+
+        $bridgeKey = VaultCrypto::deriveBridgeKey($vaultSalt, $adminHash);
+        $now = $this->db->nowUtc();
+
+        $this->db->transaction(static function (PDO $pdo) use ($pending, $bridgeKey, $rawVaultKey, $now): void {
+            $upsert = $pdo->prepare(
+                'INSERT INTO admin_vault (key_hash, encrypted_data, iv, tag, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?)
+                 ON CONFLICT(key_hash) DO UPDATE SET
+                     encrypted_data = excluded.encrypted_data,
+                     iv = excluded.iv,
+                     tag = excluded.tag,
+                     updated_at = excluded.updated_at'
+            );
+            $del = $pdo->prepare('DELETE FROM pending_vault_keys WHERE key_hash = ?');
+
+            foreach ($pending as $row) {
+                $keyHash = (string) $row['key_hash'];
+                $plainBase64 = VaultCrypto::decrypt(
+                    (string) $row['encrypted_data'],
+                    (string) $row['iv'],
+                    (string) $row['tag'],
+                    $bridgeKey
+                );
+                if ($plainBase64 !== null) {
+                    $enc = VaultCrypto::encrypt($plainBase64, $rawVaultKey);
+                    $upsert->execute([$keyHash, $enc['encrypted'], $enc['iv'], $enc['tag'], $now, $now]);
+                }
+                $del->execute([$keyHash]);
+            }
+        });
     }
 }

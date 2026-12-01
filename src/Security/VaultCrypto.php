@@ -14,6 +14,11 @@ final class VaultCrypto
         return hash_pbkdf2('sha256', $password, $salt, self::PBKDF2_ITERATIONS, 32, true);
     }
 
+    public static function deriveBridgeKey(string $vaultSalt, string $adminPasswordHash): string
+    {
+        return hash('sha256', $vaultSalt . ':api-vault-bridge:' . $adminPasswordHash, true);
+    }
+
     /**
      * @return array{encrypted: string, iv: string, tag: string}
      */

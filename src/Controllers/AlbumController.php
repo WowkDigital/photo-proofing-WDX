@@ -11,6 +11,7 @@ use PhotoProofing\Http\Request;
 use PhotoProofing\Http\Response;
 use PhotoProofing\Security\AuthGuard;
 use PhotoProofing\Security\Session;
+use PhotoProofing\Security\VaultCrypto;
 use PhotoProofing\Services\AuditLogger;
 use PhotoProofing\Services\PhotoStorage;
 use PhotoProofing\Services\SettingsService;
@@ -99,6 +100,22 @@ final class AlbumController
         $sortMode = $this->parseSortMode($body['sortMode'] ?? 'name_asc');
         $workerWrappedKey = $this->parseWorkerWrappedKey($body['workerWrappedKey'] ?? null);
 
+        $canonicalAlbumKey = null;
+        if (isset($body['albumKey']) && $body['albumKey'] !== null && $body['albumKey'] !== '') {
+            if (!is_string($body['albumKey'])) {
+                throw new ApiException(400, 'INVALID_ENCRYPTION_KEY', 'Nieprawidłowy format pola albumKey.');
+            }
+            try {
+                $canonicalAlbumKey = VaultCrypto::canonicalizeKey($body['albumKey']);
+            } catch (\InvalidArgumentException $e) {
+                throw new ApiException(400, 'INVALID_ENCRYPTION_KEY', $e->getMessage());
+            }
+            if ($keyHash !== null && !hash_equals($keyHash, $canonicalAlbumKey['hash'])) {
+                throw new ApiException(400, 'KEY_HASH_MISMATCH', 'Hash klucza encryptionKeyHash nie zgadza się z przekazanym albumKey.');
+            }
+            $keyHash = $canonicalAlbumKey['hash'];
+        }
+
         $slug = bin2hex(random_bytes(8));
         $now = $this->db->nowUtc();
 
@@ -107,6 +124,10 @@ final class AlbumController
         );
         $stmt->execute([$slug, $internalName, $publicTitle, $keyHash, $workerWrappedKey, $passwordHash, $isSensitive, $allowZipDownload, $sortMode, $now, $now]);
         $id = (int) $this->db->pdo()->lastInsertId();
+
+        if ($canonicalAlbumKey !== null) {
+            $this->storeKeyForAdminVault($canonicalAlbumKey['hash'], $canonicalAlbumKey['base64'], $now);
+        }
 
         $this->logger->log('info', 'Utworzono album', $auth['actor'], ['albumId' => $id, 'slug' => $slug], $request->ip());
 
@@ -207,8 +228,29 @@ final class AlbumController
             $values[] = $this->parseWorkerWrappedKey($body['workerWrappedKey']);
         }
 
+        $canonicalAlbumKey = null;
+        if (array_key_exists('albumKey', $body) && $body['albumKey'] !== null && $body['albumKey'] !== '') {
+            if (!is_string($body['albumKey'])) {
+                throw new ApiException(400, 'INVALID_ENCRYPTION_KEY', 'Nieprawidłowy format pola albumKey.');
+            }
+            try {
+                $canonicalAlbumKey = VaultCrypto::canonicalizeKey($body['albumKey']);
+            } catch (\InvalidArgumentException $e) {
+                throw new ApiException(400, 'INVALID_ENCRYPTION_KEY', $e->getMessage());
+            }
+            $existingHash = $existing['encryptionKeyHash'] ?? null;
+            if (is_string($existingHash) && $existingHash !== '' && !hash_equals($existingHash, $canonicalAlbumKey['hash'])) {
+                throw new ApiException(409, 'KEY_MISMATCH', 'Przekazany klucz albumKey nie zgadza się z istniejącym encryptionKeyHash albumu.');
+            }
+            if (!is_string($existingHash) || $existingHash === '') {
+                $updates[] = 'encryption_key_hash = ?';
+                $values[] = $canonicalAlbumKey['hash'];
+            }
+            $this->storeKeyForAdminVault($canonicalAlbumKey['hash'], $canonicalAlbumKey['base64'], $this->db->nowUtc());
+        }
+
         if ($updates === []) {
-            return Response::json(['album' => $existing]);
+            return Response::json(['album' => $this->fetchAdminAlbumById($id)]);
         }
 
         $updates[] = 'updated_at = ?';
@@ -369,6 +411,46 @@ final class AlbumController
             throw new ApiException(400, 'INVALID_SORT_MODE', 'Dozwolone tryby sortowania: name_asc, date_asc, date_desc.');
         }
         return $mode;
+    }
+
+    private function storeKeyForAdminVault(string $keyHash, string $canonicalBase64, string $now): void
+    {
+        $hex = $this->session->getVaultKeyHex();
+        if ($hex !== null && strlen($hex) === 64 && ctype_xdigit($hex)) {
+            $rawVaultKey = hex2bin($hex);
+            if ($rawVaultKey !== false && strlen($rawVaultKey) === 32) {
+                $enc = VaultCrypto::encrypt($canonicalBase64, $rawVaultKey);
+                $stmt = $this->db->pdo()->prepare(
+                    'INSERT INTO admin_vault (key_hash, encrypted_data, iv, tag, created_at, updated_at)
+                     VALUES (?, ?, ?, ?, ?, ?)
+                     ON CONFLICT(key_hash) DO UPDATE SET
+                         encrypted_data = excluded.encrypted_data,
+                         iv = excluded.iv,
+                         tag = excluded.tag,
+                         updated_at = excluded.updated_at'
+                );
+                $stmt->execute([$keyHash, $enc['encrypted'], $enc['iv'], $enc['tag'], $now, $now]);
+                return;
+            }
+        }
+
+        $vaultSalt = $this->settings->get('VAULT_SALT');
+        $adminHash = $this->settings->get('ADMIN_PASSWORD_HASH');
+        if ($vaultSalt === '' || $adminHash === '') {
+            return;
+        }
+        $bridgeKey = VaultCrypto::deriveBridgeKey($vaultSalt, $adminHash);
+        $enc = VaultCrypto::encrypt($canonicalBase64, $bridgeKey);
+        $stmt = $this->db->pdo()->prepare(
+            'INSERT INTO pending_vault_keys (key_hash, encrypted_data, iv, tag, created_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(key_hash) DO UPDATE SET
+                 encrypted_data = excluded.encrypted_data,
+                 iv = excluded.iv,
+                 tag = excluded.tag,
+                 created_at = excluded.created_at'
+        );
+        $stmt->execute([$keyHash, $enc['encrypted'], $enc['iv'], $enc['tag'], $now]);
     }
 
     private function parseWorkerWrappedKey(mixed $raw): ?string

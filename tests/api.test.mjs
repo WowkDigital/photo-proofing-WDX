@@ -717,6 +717,29 @@ test('Photo Proofing v2 REST API end-to-end suite', async (t) => {
     assert.equal(updAiSettings.data.settings.aiWorkerPublicKey, fakePem);
     assert.equal(updAiSettings.data.settings.aiDefaultQualityThreshold, 0.52);
 
+    const apiBridgeKey = makeKeyPair();
+    const apiTokRes = await admin.request('POST', '/api/v1/tokens', {
+      json: { name: 'bridge-test', scopes: ['*'] },
+    });
+    assert.equal(apiTokRes.status, 201);
+    const bridgeToken = apiTokRes.data.token;
+
+    const apiBridgeAlbum = await clientA.request('POST', '/api/v1/albums', {
+      bearer: bridgeToken,
+      json: {
+        publicTitle: 'API Auto Vault Album',
+        albumKey: apiBridgeKey.base64,
+      },
+    });
+    assert.equal(apiBridgeAlbum.status, 201);
+    assert.equal(apiBridgeAlbum.data.album.encryptionKeyHash, apiBridgeKey.hash);
+
+    const vaultWithBridge = await admin.request('GET', '/api/v1/vault');
+    assert.equal(vaultWithBridge.status, 200);
+    assert.equal(vaultWithBridge.data.keys[apiBridgeKey.hash], apiBridgeKey.base64);
+
+    await admin.request('DELETE', `/api/v1/tokens/${apiTokRes.data.id}`);
+
     const wrappedKeyB64 = Buffer.from('wrapped-key-payload-for-worker').toString('base64');
     const aiAlbumRes = await admin.request('POST', '/api/v1/albums', {
       json: {

@@ -162,6 +162,7 @@ def create_album(
             "publicTitle": public_title,
             "internalName": internal_name,
             "encryptionKeyHash": key_info.hash,
+            "albumKey": key_info.base64,
             "isSensitive": is_sensitive,
             "allowZipDownload": allow_zip_download,
             "sortMode": sort_mode,
@@ -405,15 +406,21 @@ def update_selection_status(selection_id: int, status: str) -> dict[str, Any]:
 @mcp.tool()
 def export_selection(
     selection_id: int,
-    target_dir: str,
+    target_dir: str | None = None,
     source_dir: str | None = None,
     album_key: str | None = None,
     download_missing_from_server: bool = True,
 ) -> dict[str, Any]:
-    """Export client-selected photos to target_dir (copy matching local RAW/JPG by stem/name or download decrypted full previews) plus retouch notes."""
+    """Export client-selected photos to target_dir (defaults to <source_dir>/wybrane) plus retouch notes."""
     cfg = _get_config()
-    dest = Path(target_dir)
+    if target_dir:
+        dest = Path(target_dir)
+    elif source_dir:
+        dest = Path(source_dir) / "wybrane"
+    else:
+        raise ValueError("Podaj target_dir lub source_dir.")
     dest.mkdir(parents=True, exist_ok=True)
+    dest_resolved = dest.resolve()
 
     with PhotoProofingClient(cfg.base_url, cfg.api_token, timeout=60.0) as client:
         selections = client.list_selections()
@@ -430,6 +437,11 @@ def export_selection(
                 raise ValueError(f"Folder źródłowy nie istnieje: {source_dir}")
             for p in src_root.rglob("*"):
                 if p.is_file():
+                    try:
+                        p.resolve().relative_to(dest_resolved)
+                        continue
+                    except ValueError:
+                        pass
                     source_index_by_name.setdefault(p.name.lower(), []).append(p)
                     source_index_by_stem.setdefault(p.stem.lower(), []).append(p)
 

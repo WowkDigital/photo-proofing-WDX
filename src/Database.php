@@ -8,7 +8,7 @@ use PDO;
 
 final class Database
 {
-    private const int CURRENT_SCHEMA_VERSION = 5;
+    private const int CURRENT_SCHEMA_VERSION = 6;
 
     private PDO $pdo;
     private int $txDepth = 0;
@@ -105,7 +105,28 @@ final class Database
             if ($current < 5) {
                 $this->applyV5($pdo);
             }
+            if ($current < 6) {
+                $this->applyV6($pdo);
+            }
         });
+    }
+
+    private function applyV6(PDO $pdo): void
+    {
+        $pdo->exec(<<<'SQL'
+            CREATE TABLE IF NOT EXISTS pending_vault_keys (
+                key_hash TEXT PRIMARY KEY,
+                encrypted_data TEXT NOT NULL,
+                iv TEXT NOT NULL,
+                tag TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+        SQL);
+
+        $stmt = $pdo->prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)');
+        $stmt->execute([6, $this->nowUtc()]);
+
+        $pdo->exec('PRAGMA user_version = 6;');
     }
 
     private function applyV5(PDO $pdo): void

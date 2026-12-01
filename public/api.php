@@ -48,7 +48,7 @@ try {
     $tokenCtrl = new ApiTokenController($guard, $tokenAuth, $logger);
     $albumCtrl = new AlbumController($db, $guard, $session, $storage, $settings, $logger);
     $photoCtrl = new PhotoController($config, $db, $guard, $session, $storage, $bundles, $settings, $logger, $webhook);
-    $vaultCtrl = new VaultController($db, $guard, $session);
+    $vaultCtrl = new VaultController($db, $guard, $session, $settings);
     $selectionCtrl = new SelectionController($db, $guard, $session, $rateLimiter, $logger, $telegram);
     $settingsCtrl = new SettingsController($config, $db, $guard, $session, $settings, $logger);
 
