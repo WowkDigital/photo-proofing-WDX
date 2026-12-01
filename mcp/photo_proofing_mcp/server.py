@@ -7,7 +7,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from mcp.server.fastmcp import FastMCP
+try:
+    from mcp.server.mcpserver import MCPServer
+except ImportError:  # pragma: no cover - mcp < 2.0 fallback
+    from mcp.server.fastmcp import FastMCP as MCPServer  # type: ignore[no-redef]
 from PIL import Image, ImageOps
 
 from .analyzer import analyze_image_bytes, analyze_image_path
@@ -27,7 +30,7 @@ from .crypto import (
     wrap_album_key,
 )
 
-mcp = FastMCP("photo-proofing-v2")
+mcp = MCPServer("photo-proofing-v2")
 
 SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 
