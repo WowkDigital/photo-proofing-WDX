@@ -5,6 +5,8 @@ export interface PhotoMeta {
   caption: string;
   quality: number | null;
   group: string | null;
+  hidden?: boolean;
+  aiReasons?: string[];
 }
 
 export interface AlbumKeyInfo {
@@ -142,10 +144,33 @@ export async function decryptMeta(encryptedMetaB64: string, key: CryptoKey): Pro
     caption: typeof parsed.caption === 'string' ? parsed.caption : '',
     quality: typeof parsed.quality === 'number' ? parsed.quality : null,
     group: typeof parsed.group === 'string' ? parsed.group : null,
+    hidden: typeof parsed.hidden === 'boolean' ? parsed.hidden : false,
+    aiReasons: Array.isArray(parsed.aiReasons) ? parsed.aiReasons.filter((r): r is string => typeof r === 'string') : [],
   };
 }
 
-function findJpegInArw(buffer: ArrayBuffer): Blob | null {
+export async function wrapAlbumKeyForWorker(albumKeyBase64: string, workerPublicKeyPem: string): Promise<string> {
+  const cleanPem = workerPublicKeyPem
+    .replace(/-----BEGIN PUBLIC KEY-----/g, '')
+    .replace(/-----END PUBLIC KEY-----/g, '')
+    .replace(/\s+/g, '');
+  if (!cleanPem) {
+    throw new Error('Pusty klucz publiczny workera AI.');
+  }
+  const spkiBytes = base64ToBytes(cleanPem);
+  const rsaKey = await crypto.subtle.importKey(
+    'spki',
+    toArrayBuffer(spkiBytes),
+    { name: 'RSA-OAEP', hash: 'SHA-256' },
+    false,
+    ['encrypt']
+  );
+  const payload = new TextEncoder().encode(albumKeyBase64);
+  const encrypted = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, rsaKey, toArrayBuffer(payload));
+  return bytesToBase64(new Uint8Array(encrypted));
+}
+
+function findJpegInArw(buffer: ArrayBuffer): { blob: Blob; orientation: number } | null {
   const view = new DataView(buffer);
   if (view.byteLength < 12) return null;
   const endian = view.getUint16(0, false);
@@ -155,6 +180,7 @@ function findJpegInArw(buffer: ArrayBuffer): Blob | null {
   const visited = new Set<number>();
   let bestOffset = 0;
   let bestLength = 0;
+  let orientation = 1;
 
   const scanIfd = (offset: number, depth: number): void => {
     if (depth > 4 || offset <= 0 || offset + 2 > view.byteLength || visited.has(offset)) return;
@@ -167,6 +193,13 @@ function findJpegInArw(buffer: ArrayBuffer): Blob | null {
       const entry = offset + 2 + i * 12;
       if (entry + 12 > view.byteLength) break;
       const tag = view.getUint16(entry, le);
+      if (tag === 0x0112) {
+        const orient = view.getUint16(entry + 8, le);
+        if (orient >= 2 && orient <= 8 && orientation === 1) {
+          orientation = orient;
+        }
+        continue;
+      }
       const val = view.getUint32(entry + 8, le);
       if (tag === 0x0201) jpgOff = val;
       if (tag === 0x0202) jpgLen = val;
@@ -187,7 +220,10 @@ function findJpegInArw(buffer: ArrayBuffer): Blob | null {
 
   scanIfd(view.getUint32(4, le), 0);
   if (bestLength > 0) {
-    return new Blob([buffer.slice(bestOffset, bestOffset + bestLength)], { type: 'image/jpeg' });
+    return {
+      blob: new Blob([buffer.slice(bestOffset, bestOffset + bestLength)], { type: 'image/jpeg' }),
+      orientation,
+    };
   }
   return null;
 }
@@ -209,8 +245,16 @@ export async function readExifDate(file: File): Promise<string> {
   return new Date(file.lastModified || Date.now()).toISOString();
 }
 
-async function renderScaledJpeg(source: Blob, maxEdge: number, quality: number): Promise<Blob> {
-  const bitmap = await createImageBitmap(source);
+async function renderScaledJpeg(
+  source: Blob,
+  maxEdge: number,
+  quality: number,
+  orientation = 1
+): Promise<Blob> {
+  const bitmap =
+    orientation !== 1
+      ? await createImageBitmap(source, { imageOrientation: 'none' })
+      : await createImageBitmap(source);
   try {
     const { width, height } = bitmap;
     const longest = Math.max(width, height);
@@ -219,10 +263,41 @@ async function renderScaledJpeg(source: Blob, maxEdge: number, quality: number):
     const targetH = Math.max(1, Math.round(height * scale));
 
     const canvas = document.createElement('canvas');
-    canvas.width = targetW;
-    canvas.height = targetH;
+    if (orientation >= 5 && orientation <= 8) {
+      canvas.width = targetH;
+      canvas.height = targetW;
+    } else {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Brak kontekstu Canvas 2D.');
+
+    switch (orientation) {
+      case 2:
+        ctx.transform(-1, 0, 0, 1, targetW, 0);
+        break;
+      case 3:
+        ctx.transform(-1, 0, 0, -1, targetW, targetH);
+        break;
+      case 4:
+        ctx.transform(1, 0, 0, -1, 0, targetH);
+        break;
+      case 5:
+        ctx.transform(0, 1, 1, 0, 0, 0);
+        break;
+      case 6:
+        ctx.transform(0, 1, -1, 0, targetH, 0);
+        break;
+      case 7:
+        ctx.transform(0, -1, -1, 0, targetH, targetW);
+        break;
+      case 8:
+        ctx.transform(0, -1, 1, 0, 0, targetW);
+        break;
+    }
+
     ctx.drawImage(bitmap, 0, 0, targetW, targetH);
 
     return await new Promise<Blob>((resolve, reject) => {
@@ -243,18 +318,20 @@ export async function processImageForUpload(
   quality: number
 ): Promise<{ mainBlob: Blob; thumbBlob: Blob; takenAt: string }> {
   let sourceBlob: Blob = file;
+  let orientation = 1;
   if (file.name.toLowerCase().endsWith('.arw')) {
     const buf = await file.arrayBuffer();
     const extracted = findJpegInArw(buf);
     if (!extracted) {
       throw new Error(`Nie udało się wyodrębnić podglądu JPEG z pliku RAW: ${file.name}`);
     }
-    sourceBlob = extracted;
+    sourceBlob = extracted.blob;
+    orientation = extracted.orientation;
   }
 
   const takenAt = await readExifDate(file);
-  const mainBlob = await renderScaledJpeg(sourceBlob, maxEdge, quality);
-  const thumbBlob = await renderScaledJpeg(sourceBlob, 400, 0.75);
+  const mainBlob = await renderScaledJpeg(sourceBlob, maxEdge, quality, orientation);
+  const thumbBlob = await renderScaledJpeg(sourceBlob, 400, 0.75, orientation);
 
   return { mainBlob, thumbBlob, takenAt };
 }

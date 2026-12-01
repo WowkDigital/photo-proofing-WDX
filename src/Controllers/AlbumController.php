@@ -38,8 +38,11 @@ final class AlbumController
                 a.internal_name,
                 a.public_title,
                 a.encryption_key_hash,
+                a.worker_wrapped_key,
                 (a.password_hash IS NOT NULL AND a.password_hash != '') AS has_password,
                 a.is_sensitive,
+                a.allow_zip_download,
+                a.sort_mode,
                 COALESCE(a.cover_photo_id, (SELECT p.id FROM photos p WHERE p.album_id = a.id ORDER BY p.sort_order ASC, p.id ASC LIMIT 1)) AS resolved_cover_photo_id,
                 a.cover_photo_id AS explicit_cover_photo_id,
                 (SELECT COUNT(*) FROM photos p WHERE p.album_id = a.id) AS photo_count,
@@ -92,14 +95,17 @@ final class AlbumController
         }
 
         $isSensitive = !empty($body['isSensitive']) ? 1 : 0;
+        $allowZipDownload = !empty($body['allowZipDownload']) ? 1 : 0;
+        $sortMode = $this->parseSortMode($body['sortMode'] ?? 'name_asc');
+        $workerWrappedKey = $this->parseWorkerWrappedKey($body['workerWrappedKey'] ?? null);
 
         $slug = bin2hex(random_bytes(8));
         $now = $this->db->nowUtc();
 
         $stmt = $this->db->pdo()->prepare(
-            'INSERT INTO albums (slug, internal_name, public_title, encryption_key_hash, password_hash, is_sensitive, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            'INSERT INTO albums (slug, internal_name, public_title, encryption_key_hash, worker_wrapped_key, password_hash, is_sensitive, allow_zip_download, sort_mode, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
-        $stmt->execute([$slug, $internalName, $publicTitle, $keyHash, $passwordHash, $isSensitive, $now, $now]);
+        $stmt->execute([$slug, $internalName, $publicTitle, $keyHash, $workerWrappedKey, $passwordHash, $isSensitive, $allowZipDownload, $sortMode, $now, $now]);
         $id = (int) $this->db->pdo()->lastInsertId();
 
         $this->logger->log('info', 'Utworzono album', $auth['actor'], ['albumId' => $id, 'slug' => $slug], $request->ip());
@@ -188,6 +194,18 @@ final class AlbumController
             $updates[] = 'is_sensitive = ?';
             $values[] = !empty($body['isSensitive']) ? 1 : 0;
         }
+        if (array_key_exists('allowZipDownload', $body)) {
+            $updates[] = 'allow_zip_download = ?';
+            $values[] = !empty($body['allowZipDownload']) ? 1 : 0;
+        }
+        if (array_key_exists('sortMode', $body)) {
+            $updates[] = 'sort_mode = ?';
+            $values[] = $this->parseSortMode($body['sortMode']);
+        }
+        if (array_key_exists('workerWrappedKey', $body)) {
+            $updates[] = 'worker_wrapped_key = ?';
+            $values[] = $this->parseWorkerWrappedKey($body['workerWrappedKey']);
+        }
 
         if ($updates === []) {
             return Response::json(['album' => $existing]);
@@ -252,6 +270,8 @@ final class AlbumController
                 a.public_title,
                 a.encryption_key_hash,
                 a.password_hash,
+                a.allow_zip_download,
+                a.sort_mode,
                 COALESCE(a.cover_photo_id, (SELECT p.id FROM photos p WHERE p.album_id = a.id ORDER BY p.sort_order ASC, p.id ASC LIMIT 1)) AS cover_photo_id,
                 (SELECT COUNT(*) FROM photos p WHERE p.album_id = a.id) AS photo_count
             FROM albums a
@@ -280,6 +300,8 @@ final class AlbumController
                 'encryptionKeyHash' => $isUnlocked ? $row['encryption_key_hash'] : null,
                 'coverPhotoId' => $isUnlocked && $row['cover_photo_id'] !== null ? (int) $row['cover_photo_id'] : null,
                 'photoCount' => $isUnlocked ? (int) $row['photo_count'] : null,
+                'allowZipDownload' => $isUnlocked && (bool) ($row['allow_zip_download'] ?? 0),
+                'sortMode' => $isUnlocked ? (string) ($row['sort_mode'] ?? 'name_asc') : 'name_asc',
             ],
             'contactLinks' => $this->settings->normalizeContactLinks(),
         ]);
@@ -294,8 +316,11 @@ final class AlbumController
                 a.internal_name,
                 a.public_title,
                 a.encryption_key_hash,
+                a.worker_wrapped_key,
                 (a.password_hash IS NOT NULL AND a.password_hash != '') AS has_password,
                 a.is_sensitive,
+                a.allow_zip_download,
+                a.sort_mode,
                 COALESCE(a.cover_photo_id, (SELECT p.id FROM photos p WHERE p.album_id = a.id ORDER BY p.sort_order ASC, p.id ASC LIMIT 1)) AS resolved_cover_photo_id,
                 a.cover_photo_id AS explicit_cover_photo_id,
                 (SELECT COUNT(*) FROM photos p WHERE p.album_id = a.id) AS photo_count,
@@ -320,8 +345,11 @@ final class AlbumController
             'internalName' => (string) $row['internal_name'],
             'publicTitle' => (string) $row['public_title'],
             'encryptionKeyHash' => $row['encryption_key_hash'],
+            'workerWrappedKey' => $row['worker_wrapped_key'] ?? null,
             'hasPassword' => (bool) $row['has_password'],
             'isSensitive' => (bool) ($row['is_sensitive'] ?? 0),
+            'allowZipDownload' => (bool) ($row['allow_zip_download'] ?? 0),
+            'sortMode' => (string) ($row['sort_mode'] ?? 'name_asc'),
             'coverPhotoId' => $row['resolved_cover_photo_id'] !== null ? (int) $row['resolved_cover_photo_id'] : null,
             'explicitCoverPhotoId' => $row['explicit_cover_photo_id'] !== null ? (int) $row['explicit_cover_photo_id'] : null,
             'photoCount' => (int) $row['photo_count'],
@@ -329,6 +357,36 @@ final class AlbumController
             'createdAt' => (string) $row['created_at'],
             'updatedAt' => (string) $row['updated_at'],
         ];
+    }
+
+    private function parseSortMode(mixed $raw): string
+    {
+        if (!is_string($raw)) {
+            throw new ApiException(400, 'INVALID_SORT_MODE', 'Nieprawidłowy tryb sortowania albumu.');
+        }
+        $mode = trim($raw);
+        if (!in_array($mode, ['name_asc', 'date_asc', 'date_desc'], true)) {
+            throw new ApiException(400, 'INVALID_SORT_MODE', 'Dozwolone tryby sortowania: name_asc, date_asc, date_desc.');
+        }
+        return $mode;
+    }
+
+    private function parseWorkerWrappedKey(mixed $raw): ?string
+    {
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+        if (!is_string($raw)) {
+            throw new ApiException(400, 'INVALID_WRAPPED_KEY', 'Nieprawidłowy format workerWrappedKey.');
+        }
+        $trimmed = trim($raw);
+        if ($trimmed === '') {
+            return null;
+        }
+        if (strlen($trimmed) > 4096) {
+            throw new ApiException(400, 'INVALID_WRAPPED_KEY', 'Pole workerWrappedKey może mieć maksymalnie 4096 znaków.');
+        }
+        return $trimmed;
     }
 
     private function parseId(string $raw): int

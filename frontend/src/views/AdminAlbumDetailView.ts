@@ -3,6 +3,7 @@ import {
   ApiClientError,
   type AdminAlbum,
   type AdminPhoto,
+  type AlbumSortMode,
   type SelectionRecord,
   type ThumbBundleManifestItem,
 } from '../lib/api';
@@ -13,12 +14,14 @@ import {
   generateAlbumKey,
   parseAndCanonicalizeKey,
   processImageForUpload,
+  wrapAlbumKeyForWorker,
   type AlbumKeyInfo,
   type PhotoMeta,
 } from '../lib/crypto';
 import { copyToClipboard, escHtml, formatUtcDate } from '../lib/dom';
 import { icon, renderIcons } from '../lib/icons';
 import { EncryptedImagePool, observeDecryptedImages } from '../lib/imageLoader';
+import { sortPhotos } from '../lib/sort';
 
 interface DecodedAdminPhoto extends AdminPhoto {
   meta: PhotoMeta;
@@ -39,7 +42,7 @@ export async function renderAdminAlbumDetail(
   const pool = new EncryptedImagePool();
   const observers: IntersectionObserver[] = [];
 
-  container.innerHTML = `<div class="text-sm text-neutral-500">Ładowanie albumu...</div>`;
+  container.innerHTML = `<div class="text-sm text-neutral-500 dark:text-neutral-400">Ładowanie albumu...</div>`;
 
   let album: AdminAlbum;
   let rawPhotos: AdminPhoto[] = [];
@@ -61,7 +64,7 @@ export async function renderAdminAlbumDetail(
     vaultKeys = vaultRes.keys;
   } catch (err) {
     const msg = err instanceof ApiClientError ? err.message : 'Nie udało się załadować albumu.';
-    container.innerHTML = `<div class="p-4 bg-white border border-red-200 rounded-xl text-sm text-red-700">${escHtml(msg)}</div>`;
+    container.innerHTML = `<div class="p-4 bg-white dark:bg-neutral-900 border border-red-200 dark:border-red-800/70 rounded-xl text-sm text-red-700 dark:text-red-300">${escHtml(msg)}</div>`;
     return () => pool.dispose();
   }
 
@@ -76,6 +79,7 @@ export async function renderAdminAlbumDetail(
 
   let activeTab: 'selections' | 'photos' | 'upload' = selections.length > 0 ? 'selections' : rawPhotos.length > 0 ? 'photos' : 'upload';
   const selectedPhotoIds = new Set<number>();
+  let showAiHidden = true;
   let uploadQueue: UploadQueueItem[] = [];
   let isUploading = false;
   let bannerMsg = '';
@@ -101,7 +105,7 @@ export async function renderAdminAlbumDetail(
       }
       out.push({ ...p, meta });
     }
-    return out;
+    return sortPhotos(out, album.sortMode ?? 'name_asc');
   };
 
   const refreshData = async (): Promise<void> => {
@@ -136,29 +140,29 @@ export async function renderAdminAlbumDetail(
       <div class="space-y-5">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <div class="flex items-center gap-2 text-xs text-neutral-500 mb-1">
-              <a href="/admin" data-nav="/admin" class="hover:text-neutral-900">Albumy</a>
+            <div class="flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400 mb-1">
+              <a href="/admin" data-nav="/admin" class="hover:text-neutral-900 dark:hover:text-neutral-100">Albumy</a>
               <span>/</span>
               <span>#${album.id}</span>
             </div>
             <h1 class="text-xl font-semibold">${escHtml(album.publicTitle)}</h1>
-            <p class="text-xs text-neutral-500">
+            <p class="text-xs text-neutral-500 dark:text-neutral-400">
               ${album.internalName ? `Notatki: <strong>${escHtml(album.internalName)}</strong> • ` : ''}Slug: <code>${escHtml(album.slug)}</code>
-              ${album.hasPassword ? ' • <span class="text-neutral-800 font-medium">Chroniony hasłem</span>' : ''}
-              ${album.isSensitive ? ' • <span class="px-1.5 py-0.5 text-[11px] font-medium bg-rose-100 text-rose-800 rounded">Sensitive</span>' : ''}
+              ${album.hasPassword ? ' • <span class="text-neutral-800 dark:text-neutral-200 font-medium">Chroniony hasłem</span>' : ''}
+              ${album.isSensitive ? ' • <span class="px-1.5 py-0.5 text-[11px] font-medium bg-rose-100 dark:bg-rose-950/70 text-rose-800 dark:text-rose-200 rounded">Sensitive</span>' : ''}
             </p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             ${
               activeKey
-                ? `<button id="copy-share-link" data-testid="copy-share-link" type="button" class="px-3 py-1.5 text-xs font-medium bg-neutral-900 text-white rounded-lg hover:bg-neutral-800 inline-flex items-center gap-1.5">
+                ? `<button id="copy-share-link" data-testid="copy-share-link" type="button" class="px-3 py-1.5 text-xs font-medium bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 rounded-lg hover:bg-neutral-800 dark:hover:bg-neutral-200 inline-flex items-center gap-1.5">
                      ${icon('Copy', 'w-3.5 h-3.5')} Kopiuj link klienta
                    </button>
                    <a href="${escHtml(shareUrl)}" data-testid="client-share-link" target="_blank" rel="noopener noreferrer"
-                     class="px-3 py-1.5 text-xs border border-neutral-300 bg-white rounded-lg hover:bg-neutral-100 inline-flex items-center gap-1.5">
+                     class="px-3 py-1.5 text-xs border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 inline-flex items-center gap-1.5">
                      ${icon('ExternalLink', 'w-3.5 h-3.5')} Otwórz jako klient
                    </a>`
-                : `<span class="px-3 py-1.5 text-xs bg-amber-50 border border-amber-200 text-amber-800 rounded-lg inline-flex items-center gap-1.5">
+                : `<span class="px-3 py-1.5 text-xs bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-200 rounded-lg inline-flex items-center gap-1.5">
                      ${icon('KeyRound', 'w-3.5 h-3.5')} Brak klucza w sejfie
                    </span>`
             }
@@ -167,19 +171,21 @@ export async function renderAdminAlbumDetail(
 
         ${
           !activeKey && album.encryptionKeyHash
-            ? `<form id="unlock-vault-key-form" class="p-4 bg-amber-50 border border-amber-200 rounded-xl flex flex-wrap items-center gap-2">
-                 <span class="text-xs text-amber-900 font-medium">Wklej klucz albumu, aby odszyfrować zdjęcia i zapisać go w sejfie:</span>
-                 <input id="manual-vault-key" type="text" required placeholder="Klucz lub link #..." class="flex-1 min-w-[220px] px-3 py-1.5 text-xs bg-white border border-amber-300 rounded-lg font-mono" />
-                 <button type="submit" class="px-3 py-1.5 text-xs font-medium bg-neutral-900 text-white rounded-lg">Zapisz w sejfie</button>
+            ? `<form id="unlock-vault-key-form" class="p-4 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 rounded-xl flex flex-wrap items-center gap-2">
+                 <span class="text-xs text-amber-900 dark:text-amber-200 font-medium">Wklej klucz albumu, aby odszyfrować zdjęcia i zapisać go w sejfie:</span>
+                 <input id="manual-vault-key" type="text" required placeholder="Klucz lub link #..." class="flex-1 min-w-[220px] px-3 py-1.5 text-xs bg-white dark:bg-neutral-950 border border-amber-300 dark:border-amber-700 rounded-lg font-mono" />
+                 <button type="submit" class="px-3 py-1.5 text-xs font-medium bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 rounded-lg">Zapisz w sejfie</button>
                </form>`
             : ''
         }
 
         <div id="detail-banner" class="${bannerMsg ? '' : 'hidden'} p-3 text-xs rounded-lg border ${
-          bannerErr ? 'bg-red-50 border-red-200 text-red-700' : 'bg-white border-neutral-200 text-neutral-800'
+          bannerErr
+            ? 'bg-red-50 dark:bg-red-950/50 border-red-200 dark:border-red-800/70 text-red-700 dark:text-red-300'
+            : 'bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-800 text-neutral-800 dark:text-neutral-200'
         }">${escHtml(bannerMsg)}</div>
 
-        <div class="flex items-center gap-1 border-b border-neutral-200">
+        <div class="flex items-center gap-1 border-b border-neutral-200 dark:border-neutral-800">
           ${[
             { id: 'selections', label: `Wybory klientów (${selections.length})` },
             { id: 'photos', label: `Zdjęcia (${decodedPhotos.length})` },
@@ -190,8 +196,8 @@ export async function renderAdminAlbumDetail(
             <button type="button" data-tab="${tab.id}" data-testid="tab-${tab.id}"
               class="px-4 py-2 text-xs font-medium border-b-2 -mb-px ${
                 activeTab === tab.id
-                  ? 'border-neutral-900 text-neutral-900'
-                  : 'border-transparent text-neutral-500 hover:text-neutral-900'
+                  ? 'border-neutral-900 dark:border-neutral-100 text-neutral-900 dark:text-neutral-100'
+                  : 'border-transparent text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100'
               }">
               ${escHtml(tab.label)}
             </button>`
@@ -233,7 +239,7 @@ export async function renderAdminAlbumDetail(
   const renderTabBody = (decodedPhotos: DecodedAdminPhoto[], photoMap: Map<number, DecodedAdminPhoto>): string => {
     if (activeTab === 'selections') {
       if (selections.length === 0) {
-        return `<div class="bg-white border border-neutral-200 rounded-xl p-10 text-center text-sm text-neutral-500">Klienci nie przesłali jeszcze żadnego wyboru w tym albumie.</div>`;
+        return `<div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-10 text-center text-sm text-neutral-500 dark:text-neutral-400">Klienci nie przesłali jeszcze żadnego wyboru w tym albumie.</div>`;
       }
       return `
         <div class="space-y-4">
@@ -250,30 +256,30 @@ export async function renderAdminAlbumDetail(
                 .join(' • ');
 
               return `
-                <div data-testid="selection-card" class="bg-white border border-neutral-200 rounded-xl p-4 space-y-4">
+                <div data-testid="selection-card" class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 space-y-4">
                   <div class="flex flex-wrap items-start justify-between gap-3">
                     <div class="space-y-1">
                       <div class="flex items-center gap-2">
                         <h3 class="font-semibold text-sm">${escHtml(sel.client.name)}</h3>
-                        <span class="text-xs text-neutral-400">• ${escHtml(formatUtcDate(sel.createdAt))}</span>
-                        <span class="text-xs px-2 py-0.5 bg-neutral-100 rounded">${sel.items.length} zdjęć</span>
+                        <span class="text-xs text-neutral-400 dark:text-neutral-500">• ${escHtml(formatUtcDate(sel.createdAt))}</span>
+                        <span class="text-xs px-2 py-0.5 bg-neutral-100 dark:bg-neutral-800 rounded">${sel.items.length} zdjęć</span>
                       </div>
-                      <p class="text-xs text-neutral-600">${escHtml(contacts || 'Brak danych kontaktowych')}</p>
+                      <p class="text-xs text-neutral-600 dark:text-neutral-400">${escHtml(contacts || 'Brak danych kontaktowych')}</p>
                       ${
                         sel.client.notes
-                          ? `<p class="text-xs bg-neutral-50 border border-neutral-200 rounded-lg p-2 text-neutral-700">${escHtml(sel.client.notes)}</p>`
+                          ? `<p class="text-xs bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 rounded-lg p-2 text-neutral-700 dark:text-neutral-300">${escHtml(sel.client.notes)}</p>`
                           : ''
                       }
                     </div>
                     <div class="flex items-center gap-2">
-                      <select data-sel-status="${sel.id}" data-testid="selection-status-select" class="px-2.5 py-1.5 text-xs border border-neutral-300 rounded-lg bg-white">
+                      <select data-sel-status="${sel.id}" data-testid="selection-status-select" class="px-2.5 py-1.5 text-xs border border-neutral-300 dark:border-neutral-700 rounded-lg bg-white dark:bg-neutral-950">
                         <option value="new" ${sel.status === 'new' ? 'selected' : ''}>Nowy</option>
                         <option value="processing" ${sel.status === 'processing' ? 'selected' : ''}>W trakcie</option>
                         <option value="completed" ${sel.status === 'completed' ? 'selected' : ''}>Zakończony</option>
                       </select>
-                      <button type="button" data-copy-sel-lines="${sel.id}" class="px-2.5 py-1.5 text-xs border border-neutral-300 rounded-lg hover:bg-neutral-100">Kopiuj nazwy</button>
-                      <button type="button" data-copy-sel-base="${sel.id}" class="px-2.5 py-1.5 text-xs border border-neutral-300 rounded-lg hover:bg-neutral-100">Bez .ext</button>
-                      <button type="button" data-del-sel="${sel.id}" data-testid="delete-selection-btn" class="p-1.5 text-xs border border-red-200 text-red-700 rounded-lg hover:bg-red-50" title="Usuń wybór">
+                      <button type="button" data-copy-sel-lines="${sel.id}" class="px-2.5 py-1.5 text-xs border border-neutral-300 dark:border-neutral-700 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800">Kopiuj nazwy</button>
+                      <button type="button" data-copy-sel-base="${sel.id}" class="px-2.5 py-1.5 text-xs border border-neutral-300 dark:border-neutral-700 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800">Bez .ext</button>
+                      <button type="button" data-del-sel="${sel.id}" data-testid="delete-selection-btn" class="p-1.5 text-xs border border-red-200 dark:border-red-800/70 text-red-700 dark:text-red-300 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/50" title="Usuń wybór">
                         ${icon('Trash2', 'w-3.5 h-3.5')}
                       </button>
                     </div>
@@ -287,20 +293,20 @@ export async function renderAdminAlbumDetail(
                         const vName = resolved?.storageName || it.storageName;
                         const thumbUrl = `/api/v1/albums/${album.id}/photos/${it.photoId}/file?variant=thumb&v=${encodeURIComponent(vName)}`;
                         return `
-                          <div class="border border-neutral-200 rounded-lg overflow-hidden bg-neutral-50">
-                            <div class="aspect-square bg-neutral-100 flex items-center justify-center">
+                          <div class="border border-neutral-200 dark:border-neutral-800 rounded-lg overflow-hidden bg-neutral-50 dark:bg-neutral-950">
+                            <div class="aspect-square bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center">
                               ${
                                 activeKey
                                   ? `<img data-enc-src="${escHtml(thumbUrl)}" alt="${escHtml(label)}" class="w-full h-full object-contain opacity-0 transition-opacity" />
-                                     <span data-enc-error class="hidden text-[11px] text-neutral-400">Błąd</span>`
-                                  : `<span class="text-[11px] text-neutral-400">Zaszyfrowane</span>`
+                                     <span data-enc-error class="hidden text-[11px] text-neutral-400 dark:text-neutral-500">Błąd</span>`
+                                  : `<span class="text-[11px] text-neutral-400 dark:text-neutral-500">Zaszyfrowane</span>`
                               }
                             </div>
                             <div class="p-1.5 space-y-0.5">
                               <div class="text-[11px] font-medium truncate" title="${escHtml(label)}">${escHtml(label)}</div>
                               ${
                                 it.note
-                                  ? `<div class="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-1 py-0.5 break-words">${escHtml(it.note)}</div>`
+                                  ? `<div class="text-[10px] text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 rounded px-1 py-0.5 break-words">${escHtml(it.note)}</div>`
                                   : ''
                               }
                             </div>
@@ -319,57 +325,107 @@ export async function renderAdminAlbumDetail(
 
     if (activeTab === 'photos') {
       if (decodedPhotos.length === 0) {
-        return `<div class="bg-white border border-neutral-200 rounded-xl p-10 text-center text-sm text-neutral-500">Album nie zawiera jeszcze zdjęć. Przejdź do zakładki „Dodaj zdjęcia”.</div>`;
+        return `<div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-10 text-center text-sm text-neutral-500 dark:text-neutral-400">Album nie zawiera jeszcze zdjęć. Przejdź do zakładki „Dodaj zdjęcia”.</div>`;
       }
+      const hiddenCount = decodedPhotos.filter((p) => p.meta.hidden).length;
+      const visiblePhotos = showAiHidden ? decodedPhotos : decodedPhotos.filter((p) => !p.meta.hidden);
       return `
         <div class="space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-neutral-200 rounded-xl p-3">
-            <div class="flex items-center gap-2 text-xs">
-              <button id="select-all-photos" type="button" class="px-2.5 py-1.5 border border-neutral-300 rounded-lg hover:bg-neutral-100">Zaznacz wszystkie</button>
-              <button id="clear-selected-photos" type="button" class="px-2.5 py-1.5 border border-neutral-300 rounded-lg hover:bg-neutral-100">Odznacz</button>
-              <span class="text-neutral-500">Zaznaczono: <strong>${selectedPhotoIds.size}</strong></span>
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-3">
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <button id="select-all-photos" type="button" class="px-2.5 py-1.5 border border-neutral-300 dark:border-neutral-700 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800">Zaznacz wszystkie</button>
+              <button id="clear-selected-photos" type="button" class="px-2.5 py-1.5 border border-neutral-300 dark:border-neutral-700 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800">Odznacz</button>
+              <span class="text-neutral-500 dark:text-neutral-400">Zaznaczono: <strong>${selectedPhotoIds.size}</strong></span>
+              ${
+                hiddenCount > 0
+                  ? `<label class="inline-flex items-center gap-1.5 ml-2 text-neutral-700 dark:text-neutral-300 cursor-pointer">
+                       <input id="toggle-ai-hidden" type="checkbox" ${showAiHidden ? 'checked' : ''} class="rounded border-neutral-300 dark:border-neutral-700" />
+                       <span>Pokaż ukryte przez AI (${hiddenCount})</span>
+                     </label>`
+                  : ''
+              }
             </div>
-            <button id="bulk-delete-btn" data-testid="bulk-delete-btn" type="button" ${selectedPhotoIds.size === 0 ? 'disabled' : ''}
-              class="px-3 py-1.5 text-xs font-medium bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-40 inline-flex items-center gap-1.5">
-              ${icon('Trash2', 'w-3.5 h-3.5')} Usuń zaznaczone (${selectedPhotoIds.size})
-            </button>
+            <div class="flex flex-wrap items-center gap-2">
+              <label class="inline-flex items-center gap-1.5 text-xs text-neutral-600 dark:text-neutral-400">
+                <span>Sortowanie:</span>
+                <select id="admin-album-sort-select" data-testid="admin-album-sort-select"
+                  class="px-2.5 py-1.5 text-xs bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 rounded-lg text-neutral-900 dark:text-neutral-100">
+                  <option value="name_asc" ${(album.sortMode ?? 'name_asc') === 'name_asc' ? 'selected' : ''}>Nazwa pliku (1, 2, 10...)</option>
+                  <option value="date_asc" ${album.sortMode === 'date_asc' ? 'selected' : ''}>Data (od najstarszych)</option>
+                  <option value="date_desc" ${album.sortMode === 'date_desc' ? 'selected' : ''}>Data (od najnowszych)</option>
+                </select>
+              </label>
+              <button id="bulk-delete-btn" data-testid="bulk-delete-btn" type="button" ${selectedPhotoIds.size === 0 ? 'disabled' : ''}
+                class="px-3 py-1.5 text-xs font-medium bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-40 inline-flex items-center gap-1.5">
+                ${icon('Trash2', 'w-3.5 h-3.5')} Usuń zaznaczone (${selectedPhotoIds.size})
+              </button>
+            </div>
           </div>
 
           <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3">
-            ${decodedPhotos
+            ${visiblePhotos
               .map((photo) => {
                 const isCover = album.coverPhotoId === photo.id;
                 const isChecked = selectedPhotoIds.has(photo.id);
+                const isHidden = Boolean(photo.meta.hidden);
+                const qualityPct = typeof photo.meta.quality === 'number' ? Math.round(photo.meta.quality * 100) : null;
                 const thumbUrl = `/api/v1/albums/${album.id}/photos/${photo.id}/file?variant=thumb&v=${encodeURIComponent(photo.storageName)}`;
                 return `
-                  <div data-testid="photo-card" class="bg-white border ${isChecked ? 'border-neutral-900 ring-2 ring-neutral-900/15' : 'border-neutral-200'} rounded-lg overflow-hidden flex flex-col">
-                    <div class="aspect-square bg-neutral-100 relative flex items-center justify-center">
+                  <div data-testid="photo-card" class="bg-white dark:bg-neutral-900 border ${isChecked ? 'border-neutral-900 dark:border-neutral-100 ring-2 ring-neutral-900/15 dark:ring-neutral-100/20' : 'border-neutral-200 dark:border-neutral-800'} rounded-lg overflow-hidden flex flex-col ${isHidden ? 'opacity-70' : ''}">
+                    <div class="w-full aspect-square bg-neutral-100 dark:bg-neutral-800 relative overflow-hidden shrink-0 flex items-center justify-center">
                       ${
                         activeKey
-                          ? `<img data-enc-src="${escHtml(thumbUrl)}" alt="${escHtml(photo.meta.originalName)}" class="w-full h-full object-contain opacity-0 transition-opacity" />
-                             <span data-enc-error class="hidden text-xs text-neutral-400">Błąd</span>`
-                          : `<span class="text-xs text-neutral-400">Zaszyfrowane</span>`
+                          ? `<img data-enc-src="${escHtml(thumbUrl)}" alt="${escHtml(photo.meta.originalName)}" class="absolute inset-0 w-full h-full object-contain opacity-0 transition-opacity" />
+                             <span data-enc-error class="hidden text-xs text-neutral-400 dark:text-neutral-500">Błąd</span>`
+                          : `<span class="text-xs text-neutral-400 dark:text-neutral-500">Zaszyfrowane</span>`
                       }
-                      <label class="absolute top-1.5 left-1.5 bg-white/90 rounded p-1 border border-neutral-200 cursor-pointer">
+                      <label class="z-10 absolute top-1.5 left-1.5 bg-white/90 dark:bg-neutral-900/90 rounded p-1 border border-neutral-200 dark:border-neutral-700 cursor-pointer">
                         <input type="checkbox" data-photo-check="${photo.id}" data-testid="photo-check" ${isChecked ? 'checked' : ''} class="block" />
                       </label>
                       <button type="button" data-set-cover="${photo.id}" data-testid="set-cover-btn" title="${isCover ? 'Aktualna okładka' : 'Ustaw jako okładkę'}"
-                        class="absolute top-1.5 right-1.5 p-1 rounded border ${
-                          isCover ? 'bg-neutral-900 text-white border-neutral-900' : 'bg-white/90 text-neutral-600 border-neutral-200 hover:text-neutral-900'
+                        class="z-10 absolute top-1.5 right-1.5 p-1 rounded border ${
+                          isCover ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 border-neutral-900 dark:border-neutral-100' : 'bg-white/90 dark:bg-neutral-900/90 text-neutral-600 dark:text-neutral-300 border-neutral-200 dark:border-neutral-700 hover:text-neutral-900 dark:hover:text-neutral-100'
                         }">
                         ${icon('Star', 'w-3.5 h-3.5')}
                       </button>
+                      <div class="z-10 absolute bottom-1.5 left-1.5 flex flex-wrap gap-1">
+                        ${
+                          qualityPct !== null
+                            ? `<span class="px-1.5 py-0.5 text-[10px] font-medium rounded ${
+                                qualityPct >= 65
+                                  ? 'bg-emerald-100/95 dark:bg-emerald-900/90 text-emerald-800 dark:text-emerald-200'
+                                  : qualityPct >= 45
+                                  ? 'bg-amber-100/95 dark:bg-amber-900/90 text-amber-800 dark:text-amber-200'
+                                  : 'bg-rose-100/95 dark:bg-rose-900/90 text-rose-800 dark:text-rose-200'
+                              }">AI ${qualityPct}%</span>`
+                            : ''
+                        }
+                        ${
+                          isHidden
+                            ? `<span class="px-1.5 py-0.5 text-[10px] font-medium rounded bg-neutral-900/85 text-white">Ukryte</span>`
+                            : ''
+                        }
+                      </div>
                     </div>
                     <div class="p-2 space-y-1 flex-1 flex flex-col justify-between">
                       <div class="text-[11px] font-medium truncate" title="${escHtml(photo.meta.originalName)}">${escHtml(photo.meta.originalName)}</div>
                       ${
                         photo.meta.tags.length > 0
-                          ? `<div class="flex flex-wrap gap-1">${photo.meta.tags.slice(0, 3).map((t) => `<span class="px-1 py-0.5 text-[10px] bg-neutral-100 rounded">${escHtml(t)}</span>`).join('')}</div>`
+                          ? `<div class="flex flex-wrap gap-1">${photo.meta.tags.slice(0, 3).map((t) => `<span class="px-1 py-0.5 text-[10px] bg-neutral-100 dark:bg-neutral-800 rounded">${escHtml(t)}</span>`).join('')}</div>`
                           : ''
                       }
-                      <button type="button" data-del-photo="${photo.id}" class="w-full py-1 text-[11px] text-red-700 border border-red-200 rounded hover:bg-red-50">
-                        Usuń
-                      </button>
+                      <div class="flex gap-1">
+                        ${
+                          activeKey
+                            ? `<button type="button" data-toggle-hidden="${photo.id}" class="flex-1 py-1 text-[11px] border border-neutral-300 dark:border-neutral-700 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800">
+                                 ${isHidden ? 'Pokaż' : 'Ukryj'}
+                               </button>`
+                            : ''
+                        }
+                        <button type="button" data-del-photo="${photo.id}" class="flex-1 py-1 text-[11px] text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800/70 rounded hover:bg-red-50 dark:hover:bg-red-950/50">
+                          Usuń
+                        </button>
+                      </div>
                     </div>
                   </div>
                 `;
@@ -380,23 +436,28 @@ export async function renderAdminAlbumDetail(
       `;
     }
 
+    const totalCount = uploadQueue.length;
+    const doneCount = uploadQueue.filter((q) => q.status === 'done').length;
+    const processingCount = uploadQueue.filter((q) => q.status === 'processing').length;
+    const pendingCount = uploadQueue.filter((q) => q.status === 'pending').length;
     const failedCount = uploadQueue.filter((q) => q.status === 'error').length;
+    const progressPct = totalCount > 0 ? Math.round(((doneCount + failedCount) / totalCount) * 100) : 0;
     return `
-      <div class="bg-white border border-neutral-200 rounded-xl p-5 space-y-4">
+      <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 space-y-4">
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div class="md:col-span-2 space-y-2">
-            <label class="block text-xs font-medium text-neutral-700">Klucz szyfrowania albumu (E2E AES-256-GCM)</label>
+            <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300">Klucz szyfrowania albumu (E2E AES-256-GCM)</label>
             ${
               album.encryptionKeyHash
                 ? `<input id="upload-key-input" type="text" value="${escHtml(activeKey?.base64 ?? '')}"
                      placeholder="${activeKey ? '' : 'Wklej istniejący klucz przypisany do tego albumu...'}"
                      ${activeKey ? 'readonly' : ''}
-                     class="w-full px-3 py-2 text-xs font-mono border border-neutral-300 rounded-lg bg-neutral-50" />`
+                     class="w-full px-3 py-2 text-xs font-mono border border-neutral-300 dark:border-neutral-700 rounded-lg bg-neutral-50 dark:bg-neutral-950" />`
                 : `<div class="flex gap-2">
                      <input id="upload-key-input" type="text" value="${escHtml(activeKey?.base64 ?? '')}"
                        placeholder="Pozostaw wygenerowany klucz lub wklej własny"
-                       class="flex-1 px-3 py-2 text-xs font-mono border border-neutral-300 rounded-lg" />
-                     <button id="gen-new-key-btn" type="button" class="px-3 py-2 text-xs border border-neutral-300 rounded-lg hover:bg-neutral-100 shrink-0">
+                       class="flex-1 px-3 py-2 text-xs font-mono bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 rounded-lg" />
+                     <button id="gen-new-key-btn" type="button" class="px-3 py-2 text-xs border border-neutral-300 dark:border-neutral-700 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 shrink-0">
                        Nowy klucz
                      </button>
                    </div>`
@@ -404,23 +465,23 @@ export async function renderAdminAlbumDetail(
           </div>
           <div class="grid grid-cols-2 gap-2">
             <div>
-              <label class="block text-xs font-medium text-neutral-700 mb-1">Max bok (px)</label>
-              <input id="upload-max-edge" type="number" min="600" max="6000" value="2048" class="w-full px-2.5 py-2 text-xs border border-neutral-300 rounded-lg" />
+              <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">Max bok (px)</label>
+              <input id="upload-max-edge" type="number" min="600" max="6000" value="2048" class="w-full px-2.5 py-2 text-xs bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 rounded-lg" />
             </div>
             <div>
-              <label class="block text-xs font-medium text-neutral-700 mb-1">Jakość JPEG (%)</label>
-              <input id="upload-quality" type="number" min="40" max="100" value="85" class="w-full px-2.5 py-2 text-xs border border-neutral-300 rounded-lg" />
+              <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">Jakość JPEG (%)</label>
+              <input id="upload-quality" type="number" min="40" max="100" value="85" class="w-full px-2.5 py-2 text-xs bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 rounded-lg" />
             </div>
           </div>
         </div>
 
-        <div id="upload-dropzone" class="border-2 border-dashed border-neutral-300 rounded-xl p-8 text-center space-y-2 hover:border-neutral-500 transition-colors">
-          <div class="flex justify-center text-neutral-500">${icon('Upload', 'w-6 h-6')}</div>
+        <div id="upload-dropzone" class="border-2 border-dashed border-neutral-300 dark:border-neutral-700 rounded-xl p-8 text-center space-y-2 hover:border-neutral-500 dark:hover:border-neutral-500 transition-colors">
+          <div class="flex justify-center text-neutral-500 dark:text-neutral-400">${icon('Upload', 'w-6 h-6')}</div>
           <div class="text-sm font-medium">Przeciągnij zdjęcia tutaj lub wybierz pliki z dysku</div>
-          <div class="text-xs text-neutral-500">Obsługiwane: JPG, PNG, GIF, WebP oraz Sony ARW (kompresja + szyfrowanie w przeglądarce)</div>
+          <div class="text-xs text-neutral-500 dark:text-neutral-400">Obsługiwane: JPG, PNG, GIF, WebP oraz Sony ARW (kompresja + szyfrowanie w przeglądarce)</div>
           <div>
             <input id="upload-file-input" data-testid="upload-file-input" type="file" multiple accept="image/jpeg,image/png,image/gif,image/webp,.arw,.ARW" class="hidden" />
-            <button id="pick-files-btn" type="button" class="mt-2 px-4 py-2 text-xs font-medium border border-neutral-300 rounded-lg hover:bg-neutral-100">
+            <button id="pick-files-btn" type="button" class="mt-2 px-4 py-2 text-xs font-medium border border-neutral-300 dark:border-neutral-700 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800">
               Wybierz pliki
             </button>
           </div>
@@ -430,38 +491,53 @@ export async function renderAdminAlbumDetail(
           uploadQueue.length > 0
             ? `<div class="space-y-3">
                  <div class="flex flex-wrap items-center justify-between gap-2">
-                   <span class="text-xs text-neutral-600">Kolejka plików: <strong>${uploadQueue.length}</strong> (błędów: ${failedCount})</span>
+                   <span id="upload-queue-summary" class="text-xs text-neutral-600 dark:text-neutral-400">Kolejka plików: <strong>${totalCount}</strong> (wysłano: ${doneCount}, błędów: ${failedCount})</span>
                    <div class="flex items-center gap-2">
                      ${
                        failedCount > 0 && !isUploading
-                         ? `<button id="retry-failed-btn" type="button" class="px-3 py-1.5 text-xs border border-amber-300 bg-amber-50 text-amber-900 rounded-lg">Ponów nieudane (${failedCount})</button>`
+                         ? `<button id="retry-failed-btn" type="button" class="px-3 py-1.5 text-xs border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 rounded-lg">Ponów nieudane (${failedCount})</button>`
                          : ''
                      }
-                     <button id="clear-queue-btn" type="button" ${isUploading ? 'disabled' : ''} class="px-3 py-1.5 text-xs border border-neutral-300 rounded-lg hover:bg-neutral-100 disabled:opacity-40">Wyczyść listę</button>
-                     <button id="start-upload-btn" data-testid="upload-submit" type="button" ${isUploading ? 'disabled' : ''} class="px-4 py-1.5 text-xs font-medium bg-neutral-900 text-white rounded-lg hover:bg-neutral-800 disabled:opacity-40">
+                     <button id="clear-queue-btn" type="button" ${isUploading ? 'disabled' : ''} class="px-3 py-1.5 text-xs border border-neutral-300 dark:border-neutral-700 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40">Wyczyść listę</button>
+                     <button id="start-upload-btn" data-testid="upload-submit" type="button" ${isUploading ? 'disabled' : ''} class="px-4 py-1.5 text-xs font-medium bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 rounded-lg hover:bg-neutral-800 dark:hover:bg-neutral-200 disabled:opacity-40">
                        ${isUploading ? 'Wysyłanie...' : 'Zaszyfruj i wyślij'}
                      </button>
                    </div>
                  </div>
-                 <div class="max-h-60 overflow-y-auto divide-y divide-neutral-100 border border-neutral-200 rounded-lg text-xs">
+                 <div id="upload-progress-wrap" data-testid="upload-progress-wrap" class="space-y-1.5 p-3 rounded-lg bg-neutral-50 dark:bg-neutral-950/60 border border-neutral-200 dark:border-neutral-800">
+                   <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                     <span id="upload-progress-text" class="font-medium text-neutral-800 dark:text-neutral-200">
+                       Przesłano ${doneCount} z ${totalCount} zdjęć (${progressPct}%)
+                     </span>
+                     <span id="upload-progress-counts" class="font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
+                       Przetwarzanie: ${processingCount} • Oczekuje: ${pendingCount} • Błędów: ${failedCount}
+                     </span>
+                   </div>
+                   <div class="w-full h-2.5 bg-neutral-200 dark:bg-neutral-800 rounded-full overflow-hidden">
+                     <div id="upload-progress-bar" data-testid="upload-progress-bar" class="h-full bg-neutral-900 dark:bg-neutral-100 transition-all duration-200" style="width: ${progressPct}%"></div>
+                   </div>
+                 </div>
+                 <div class="max-h-60 overflow-y-auto divide-y divide-neutral-100 dark:divide-neutral-800 border border-neutral-200 dark:border-neutral-800 rounded-lg text-xs">
                    ${uploadQueue
                      .map(
                        (item) => `
                      <div class="px-3 py-2 flex items-center justify-between gap-2">
                        <span class="truncate">${escHtml(item.file.name)}</span>
                        <div class="flex items-center gap-2 shrink-0">
+                         <span data-q-status="${escHtml(item.id)}">
                          ${
                            item.status === 'pending'
-                             ? `<span class="text-neutral-500">Oczekuje</span>`
+                             ? `<span class="text-neutral-500 dark:text-neutral-400">Oczekuje</span>`
                              : item.status === 'processing'
-                             ? `<span class="text-blue-700 font-medium">Przetwarzanie...</span>`
+                             ? `<span class="text-blue-700 dark:text-blue-400 font-medium">Przetwarzanie...</span>`
                              : item.status === 'done'
-                             ? `<span class="text-emerald-700 font-medium">Wysłano</span>`
-                             : `<span class="text-red-700 font-medium" title="${escHtml(item.error ?? '')}">Błąd: ${escHtml(item.error ?? 'nieznany')}</span>`
+                             ? `<span class="text-emerald-700 dark:text-emerald-400 font-medium">Wysłano</span>`
+                             : `<span class="text-red-700 dark:text-red-400 font-medium" title="${escHtml(item.error ?? '')}">Błąd: ${escHtml(item.error ?? 'nieznany')}</span>`
                          }
+                         </span>
                          ${
                            !isUploading && item.status !== 'done'
-                             ? `<button type="button" data-remove-q="${escHtml(item.id)}" class="text-neutral-400 hover:text-neutral-900">${icon('X', 'w-3.5 h-3.5')}</button>`
+                             ? `<button type="button" data-remove-q="${escHtml(item.id)}" class="text-neutral-400 dark:text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100">${icon('X', 'w-3.5 h-3.5')}</button>`
                              : ''
                          }
                        </div>
@@ -600,6 +676,21 @@ export async function renderAdminAlbumDetail(
       void render();
     });
 
+    container.querySelector<HTMLSelectElement>('#admin-album-sort-select')?.addEventListener('change', async (e) => {
+      const sortMode = (e.currentTarget as HTMLSelectElement).value as AlbumSortMode;
+      try {
+        const res = await api.updateAlbum(albumId, { sortMode });
+        album = res.album;
+        bannerMsg = 'Zmieniono sortowanie albumu.';
+        bannerErr = false;
+        await render();
+      } catch (err) {
+        bannerMsg = err instanceof ApiClientError ? err.message : 'Błąd zmiany sortowania.';
+        bannerErr = true;
+        await render();
+      }
+    });
+
     container.querySelector('#bulk-delete-btn')?.addEventListener('click', async () => {
       const ids = Array.from(selectedPhotoIds);
       if (ids.length === 0) return;
@@ -616,6 +707,33 @@ export async function renderAdminAlbumDetail(
         bannerErr = true;
         void render();
       }
+    });
+
+    container.querySelector<HTMLInputElement>('#toggle-ai-hidden')?.addEventListener('change', (e) => {
+      showAiHidden = (e.currentTarget as HTMLInputElement).checked;
+      void render();
+    });
+
+    container.querySelectorAll<HTMLButtonElement>('[data-toggle-hidden]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!activeKey) return;
+        const id = Number(btn.dataset.toggleHidden);
+        const photo = decodedPhotos.find((p) => p.id === id);
+        if (!photo) return;
+        try {
+          const nextMeta: PhotoMeta = { ...photo.meta, hidden: !photo.meta.hidden };
+          const encryptedMeta = await encryptMeta(nextMeta, activeKey.cryptoKey);
+          await api.updatePhotoMeta(id, { encryptedMeta });
+          await refreshData();
+          bannerMsg = nextMeta.hidden ? 'Ukryto zdjęcie przed klientem.' : 'Przywrócono widoczność zdjęcia dla klienta.';
+          bannerErr = false;
+          void render();
+        } catch (err) {
+          bannerMsg = err instanceof ApiClientError ? err.message : 'Błąd aktualizacji widoczności zdjęcia.';
+          bannerErr = true;
+          void render();
+        }
+      });
     });
 
     container.querySelectorAll<HTMLButtonElement>('[data-del-photo]').forEach((btn) => {
@@ -699,6 +817,18 @@ export async function renderAdminAlbumDetail(
       }
       await api.saveVaultKey(keyInfo.base64);
       activeKey = keyInfo;
+      if (!album.workerWrappedKey) {
+        try {
+          const { settings } = await api.getSettings();
+          if (settings.aiWorkerPublicKey) {
+            const wrapped = await wrapAlbumKeyForWorker(keyInfo.base64, settings.aiWorkerPublicKey);
+            const updatedAlb = await api.updateAlbum(albumId, { workerWrappedKey: wrapped });
+            album = updatedAlb.album;
+          }
+        } catch {
+          // do not block upload if worker key wrapping fails
+        }
+      }
     } catch (err) {
       bannerMsg = err instanceof Error ? err.message : 'Nieprawidłowy klucz szyfrujący.';
       bannerErr = true;
@@ -712,7 +842,47 @@ export async function renderAdminAlbumDetail(
     isUploading = true;
     bannerMsg = '';
     bannerErr = false;
-    void render();
+    await render();
+
+    const updateUploadProgressUi = (changedItem?: UploadQueueItem): void => {
+      const total = uploadQueue.length;
+      const done = uploadQueue.filter((q) => q.status === 'done').length;
+      const processing = uploadQueue.filter((q) => q.status === 'processing').length;
+      const pending = uploadQueue.filter((q) => q.status === 'pending').length;
+      const errors = uploadQueue.filter((q) => q.status === 'error').length;
+      const pct = total > 0 ? Math.round(((done + errors) / total) * 100) : 0;
+
+      const summaryEl = container.querySelector<HTMLElement>('#upload-queue-summary');
+      if (summaryEl) {
+        summaryEl.innerHTML = `Kolejka plików: <strong>${total}</strong> (wysłano: ${done}, błędów: ${errors})`;
+      }
+      const textEl = container.querySelector<HTMLElement>('#upload-progress-text');
+      if (textEl) {
+        textEl.textContent = `Przesłano ${done} z ${total} zdjęć (${pct}%)`;
+      }
+      const countsEl = container.querySelector<HTMLElement>('#upload-progress-counts');
+      if (countsEl) {
+        countsEl.textContent = `Przetwarzanie: ${processing} • Oczekuje: ${pending} • Błędów: ${errors}`;
+      }
+      const barEl = container.querySelector<HTMLElement>('#upload-progress-bar');
+      if (barEl) {
+        barEl.style.width = `${pct}%`;
+      }
+      if (changedItem) {
+        const statusEl = container.querySelector<HTMLElement>(`[data-q-status="${CSS.escape(changedItem.id)}"]`);
+        if (statusEl) {
+          if (changedItem.status === 'processing') {
+            statusEl.innerHTML = `<span class="text-blue-700 dark:text-blue-400 font-medium">Przetwarzanie...</span>`;
+          } else if (changedItem.status === 'done') {
+            statusEl.innerHTML = `<span class="text-emerald-700 dark:text-emerald-400 font-medium">Wysłano</span>`;
+          } else if (changedItem.status === 'error') {
+            statusEl.innerHTML = `<span class="text-red-700 dark:text-red-400 font-medium" title="${escHtml(changedItem.error ?? '')}">Błąd: ${escHtml(changedItem.error ?? 'nieznany')}</span>`;
+          } else {
+            statusEl.innerHTML = `<span class="text-neutral-500 dark:text-neutral-400">Oczekuje</span>`;
+          }
+        }
+      }
+    };
 
     let cursor = 0;
     const worker = async (): Promise<void> => {
@@ -720,6 +890,7 @@ export async function renderAdminAlbumDetail(
         const item = targets[cursor++];
         item.status = 'processing';
         item.error = undefined;
+        updateUploadProgressUi(item);
         try {
           const { mainBlob, thumbBlob, takenAt } = await processImageForUpload(item.file, maxEdge, quality);
           const [mainPlain, thumbPlain] = await Promise.all([
@@ -751,19 +922,25 @@ export async function renderAdminAlbumDetail(
 
           await api.uploadPhoto(albumId, fd);
           item.status = 'done';
+          updateUploadProgressUi(item);
         } catch (err) {
           item.status = 'error';
           item.error = err instanceof Error ? err.message : 'Błąd wysyłania.';
+          updateUploadProgressUi(item);
         }
       }
     };
 
     await Promise.all([worker(), worker(), worker()]);
 
-    isUploading = false;
-    await refreshData();
     const okCount = targets.filter((t) => t.status === 'done').length;
     const errCount = targets.filter((t) => t.status === 'error').length;
+    if (okCount > 0) {
+      void api.notifyWorker(albumId).catch(() => undefined);
+    }
+
+    isUploading = false;
+    await refreshData();
     bannerMsg =
       errCount === 0
         ? `Pomyślnie zaszyfrowano i wysłano ${okCount} zdjęć.`
@@ -787,14 +964,14 @@ export async function renderAdminAlbumDetail(
 
     dropzone?.addEventListener('dragover', (e) => {
       e.preventDefault();
-      dropzone.classList.add('border-neutral-900', 'bg-neutral-50');
+      dropzone.classList.add('border-neutral-900', 'dark:border-neutral-400', 'bg-neutral-50', 'dark:bg-neutral-800/50');
     });
     dropzone?.addEventListener('dragleave', () => {
-      dropzone.classList.remove('border-neutral-900', 'bg-neutral-50');
+      dropzone.classList.remove('border-neutral-900', 'dark:border-neutral-400', 'bg-neutral-50', 'dark:bg-neutral-800/50');
     });
     dropzone?.addEventListener('drop', (e) => {
       e.preventDefault();
-      dropzone.classList.remove('border-neutral-900', 'bg-neutral-50');
+      dropzone.classList.remove('border-neutral-900', 'dark:border-neutral-400', 'bg-neutral-50', 'dark:bg-neutral-800/50');
       if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
         addFilesToQueue(e.dataTransfer.files);
       }

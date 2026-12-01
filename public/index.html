@@ -1,13 +1,23 @@
 <!doctype html>
-<html lang="pl">
+<html lang="pl" class="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Photo Proofing v2</title>
-  <script type="module" crossorigin src="/assets/index-CyNasoUU.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-DyptESVv.css">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('pp_v2_theme');
+        if (t === 'light') document.documentElement.classList.remove('dark');
+        else document.documentElement.classList.add('dark');
+      } catch (e) {}
+    })();
+  </script>
+  <script type="module" crossorigin src="/assets/index-DZjV6GB7.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-CAlBatbh.css">
 </head>
-<body class="min-h-screen bg-neutral-50 text-neutral-900 antialiased">
-  <div id="app"></div>
+<body class="min-h-screen flex flex-col bg-neutral-50 text-neutral-900 dark:bg-neutral-950 dark:text-neutral-100 antialiased">
+  <div id="app" class="flex-1 flex flex-col"></div>
+  <div id="wowk-footer-mount"></div>
 </body>
 </html>

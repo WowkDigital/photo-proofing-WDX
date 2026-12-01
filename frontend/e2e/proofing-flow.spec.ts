@@ -282,4 +282,18 @@ test.describe.serial('Photo Proofing v2 E2E', () => {
       await clientContext.close();
     }
   });
+
+  test('6. Dark mode is enabled by default and toggles persistently', async () => {
+    await adminPage.goto('/admin');
+    await expect(adminPage.locator('html')).toHaveClass(/\bdark\b/);
+
+    await adminPage.getByTestId('theme-toggle').click();
+    await expect(adminPage.locator('html')).not.toHaveClass(/\bdark\b/);
+
+    await adminPage.reload();
+    await expect(adminPage.locator('html')).not.toHaveClass(/\bdark\b/);
+
+    await adminPage.getByTestId('theme-toggle').click();
+    await expect(adminPage.locator('html')).toHaveClass(/\bdark\b/);
+  });
 });

@@ -14,11 +14,14 @@ import {
   prefetchThumbsInBackground,
 } from '../lib/imageLoader';
 import { clearDraft, loadDraft, saveDraft } from '../lib/storage';
+import { sortPhotos } from '../lib/sort';
+import { themeToggleButtonHtml } from '../lib/theme';
 import { downloadSelectionZip } from '../lib/zip';
 
 interface ClientPhoto {
   id: number;
   storageName: string;
+  takenAt: string | null;
   meta: PhotoMeta;
   sortOrder: number;
   thumbUrl: string;
@@ -49,33 +52,50 @@ export async function renderClientAlbum(
     pool.dispose();
   };
 
-  root.innerHTML = `<div class="max-w-3xl mx-auto p-8 text-sm text-neutral-500">Ładowanie galerii...</div>`;
+  root.innerHTML = `<div class="max-w-3xl mx-auto p-8 text-sm text-neutral-500 dark:text-neutral-400">Ładowanie galerii...</div>`;
 
   let publicInfo: PublicAlbumResponse;
   try {
     publicInfo = await api.getPublicAlbum(slug);
   } catch (err) {
     const msg = err instanceof ApiClientError ? err.message : 'Nie udało się załadować albumu.';
-    root.innerHTML = `<div class="max-w-md mx-auto mt-20 p-6 bg-white border border-red-200 rounded-xl text-sm text-red-700">${escHtml(msg)}</div>`;
+    root.innerHTML = `
+      <div class="flex-1 flex items-center justify-center p-4 relative">
+        <div class="absolute top-4 right-4">
+          ${themeToggleButtonHtml()}
+        </div>
+        <div class="w-full max-w-md bg-white dark:bg-neutral-900 border border-red-200 dark:border-red-800/70 rounded-xl p-6 space-y-4 text-center">
+          <div class="flex justify-center text-red-600 dark:text-red-400">${icon('AlertCircle', 'w-7 h-7')}</div>
+          <p class="text-sm text-red-700 dark:text-red-300">${escHtml(msg)}</p>
+          <a href="/" data-nav="/" class="inline-flex items-center justify-center px-4 py-2 text-xs font-medium border border-neutral-300 dark:border-neutral-700 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800">
+            ← Wróć na stronę główną
+          </a>
+        </div>
+      </div>
+    `;
+    renderIcons();
     return cleanup;
   }
 
   const renderPasswordGate = (errorMsg = ''): void => {
     root.innerHTML = `
-      <div class="min-h-screen flex items-center justify-center p-4">
-        <div class="w-full max-w-sm bg-white border border-neutral-200 rounded-xl p-6 space-y-4">
+      <div class="min-h-screen flex items-center justify-center p-4 relative">
+        <div class="absolute top-4 right-4">
+          ${themeToggleButtonHtml()}
+        </div>
+        <div class="w-full max-w-sm bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-4">
           <div class="flex items-center gap-3">
-            <div class="p-2.5 bg-neutral-900 text-white rounded-lg">${icon('Lock', 'w-5 h-5')}</div>
+            <div class="p-2.5 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 rounded-lg">${icon('Lock', 'w-5 h-5')}</div>
             <div>
               <h1 class="text-base font-semibold">${escHtml(publicInfo.album.publicTitle)}</h1>
-              <p class="text-xs text-neutral-500">Ten album jest chroniony hasłem</p>
+              <p class="text-xs text-neutral-500 dark:text-neutral-400">Ten album jest chroniony hasłem</p>
             </div>
           </div>
-          ${errorMsg ? `<div class="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">${escHtml(errorMsg)}</div>` : ''}
+          ${errorMsg ? `<div class="p-2.5 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 rounded-lg">${escHtml(errorMsg)}</div>` : ''}
           <form id="album-unlock-form" data-testid="album-unlock-form" class="space-y-3">
             <input id="album-pw-input" type="password" required placeholder="Wpisz hasło albumu" autocomplete="current-password"
-              class="w-full px-3 py-2 text-sm border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-900" />
-            <button type="submit" class="w-full py-2 text-sm font-medium bg-neutral-900 text-white rounded-lg hover:bg-neutral-800">
+              class="w-full px-3 py-2 text-sm bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 rounded-lg focus:outline-none focus:border-neutral-900 dark:focus:border-neutral-400" />
+            <button type="submit" class="w-full py-2 text-sm font-medium bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 rounded-lg hover:bg-neutral-800 dark:hover:bg-neutral-200">
               Odblokuj galerię
             </button>
           </form>
@@ -100,20 +120,23 @@ export async function renderClientAlbum(
 
   const renderKeyGate = (errorMsg = ''): void => {
     root.innerHTML = `
-      <div class="min-h-screen flex items-center justify-center p-4">
-        <div class="w-full max-w-sm bg-white border border-neutral-200 rounded-xl p-6 space-y-4">
+      <div class="min-h-screen flex items-center justify-center p-4 relative">
+        <div class="absolute top-4 right-4">
+          ${themeToggleButtonHtml()}
+        </div>
+        <div class="w-full max-w-sm bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 space-y-4">
           <div class="flex items-center gap-3">
-            <div class="p-2.5 bg-neutral-900 text-white rounded-lg">${icon('KeyRound', 'w-5 h-5')}</div>
+            <div class="p-2.5 bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 rounded-lg">${icon('KeyRound', 'w-5 h-5')}</div>
             <div>
               <h1 class="text-base font-semibold">${escHtml(publicInfo.album.publicTitle)}</h1>
-              <p class="text-xs text-neutral-500">Wklej klucz szyfrowania lub pełny link z #klucz</p>
+              <p class="text-xs text-neutral-500 dark:text-neutral-400">Wklej klucz szyfrowania lub pełny link z #klucz</p>
             </div>
           </div>
-          ${errorMsg ? `<div class="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">${escHtml(errorMsg)}</div>` : ''}
+          ${errorMsg ? `<div class="p-2.5 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 rounded-lg">${escHtml(errorMsg)}</div>` : ''}
           <form id="key-entry-form" data-testid="album-key-form" class="space-y-3">
             <input id="album-key-input" type="text" required placeholder="Klucz dostępu..."
-              class="w-full px-3 py-2 text-sm font-mono border border-neutral-300 rounded-lg focus:outline-none focus:border-neutral-900" />
-            <button type="submit" class="w-full py-2 text-sm font-medium bg-neutral-900 text-white rounded-lg hover:bg-neutral-800">
+              class="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 rounded-lg focus:outline-none focus:border-neutral-900 dark:focus:border-neutral-400" />
+            <button type="submit" class="w-full py-2 text-sm font-medium bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 rounded-lg hover:bg-neutral-800 dark:hover:bg-neutral-200">
               Odszyfruj galerię
             </button>
           </form>
@@ -154,16 +177,19 @@ export async function renderClientAlbum(
         return;
       }
       const msg = err instanceof Error ? err.message : 'Błąd pobierania zdjęć.';
-      root.innerHTML = `<div class="max-w-md mx-auto mt-20 p-6 bg-white border border-red-200 rounded-xl text-sm text-red-700">${escHtml(msg)}</div>`;
+      root.innerHTML = `<div class="max-w-md mx-auto mt-20 p-6 bg-white dark:bg-neutral-900 border border-red-200 dark:border-red-800/70 rounded-xl text-sm text-red-700 dark:text-red-300">${escHtml(msg)}</div>`;
       return;
     }
 
     if (rawPhotos.length === 0) {
       root.innerHTML = `
-        <div class="max-w-xl mx-auto mt-16 p-8 bg-white border border-neutral-200 rounded-xl text-center space-y-2">
-          <div class="flex justify-center text-neutral-400">${icon('Image', 'w-8 h-8')}</div>
+        <div class="max-w-xl mx-auto mt-16 p-8 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl text-center space-y-2 relative">
+          <div class="absolute top-4 right-4">
+            ${themeToggleButtonHtml()}
+          </div>
+          <div class="flex justify-center text-neutral-400 dark:text-neutral-500">${icon('Image', 'w-8 h-8')}</div>
           <h1 class="text-lg font-semibold">${escHtml(publicInfo.album.publicTitle)}</h1>
-          <p class="text-sm text-neutral-500">Ten album nie zawiera jeszcze żadnych zdjęć.</p>
+          <p class="text-sm text-neutral-500 dark:text-neutral-400">Ten album nie zawiera jeszcze żadnych zdjęć.</p>
           ${renderContactFooter(publicInfo.contactLinks)}
         </div>
       `;
@@ -174,10 +200,14 @@ export async function renderClientAlbum(
     const photos: ClientPhoto[] = [];
     for (const p of rawPhotos) {
       const meta = await decryptMeta(p.encryptedMeta, keyInfo.cryptoKey);
+      if (meta.hidden) {
+        continue;
+      }
       const vParam = encodeURIComponent(p.storageName);
       photos.push({
         id: p.id,
         storageName: p.storageName,
+        takenAt: p.takenAt,
         meta,
         sortOrder: p.sortOrder,
         thumbUrl: `/api/v1/public/albums/${encodeURIComponent(slug)}/photos/${p.id}/file?variant=thumb&v=${vParam}`,
@@ -193,9 +223,9 @@ export async function renderClientAlbum(
       pool.registerThumbBundles(thumbBundles, buildPublicBundleUrl, photoIdToThumbUrl);
     }
 
-    photos.sort((a, b) =>
-      a.meta.originalName.localeCompare(b.meta.originalName, undefined, { numeric: true, sensitivity: 'base' })
-    );
+    const sortedPhotos = sortPhotos(photos, publicInfo.album.sortMode ?? 'name_asc');
+    photos.length = 0;
+    photos.push(...sortedPhotos);
 
     const allTags = Array.from(new Set(photos.flatMap((p) => p.meta.tags))).sort();
     const draft = loadDraft(slug);
@@ -209,7 +239,10 @@ export async function renderClientAlbum(
 
     let filterMode: 'all' | 'selected' = 'all';
     let activeTag: string | null = null;
-    let columns = 4;
+    const savedCols = Number(localStorage.getItem('proofing_gallery_cols'));
+    let columns = savedCols >= 1 && savedCols <= 6 ? savedCols : window.innerWidth < 640 ? 2 : 4;
+    let showLayoutHint = localStorage.getItem('proofing_cols_hint_seen') !== '1';
+    let showFilenames = false;
     let lightboxIndex: number | null = null;
     let isSubmitting = false;
     let submissionResult: { id: number; summaryText: string; items: ClientPhoto[] } | null = null;
@@ -232,23 +265,32 @@ export async function renderClientAlbum(
 
     const gridColsClass = (cols: number): string => {
       switch (cols) {
+        case 1:
+          return 'grid-cols-1 sm:grid-cols-2';
         case 2:
           return 'grid-cols-2';
         case 3:
-          return 'grid-cols-2 md:grid-cols-3';
+          return 'grid-cols-3';
         case 5:
-          return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5';
+          return 'grid-cols-4 lg:grid-cols-5';
         case 6:
-          return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6';
+          return 'grid-cols-4 lg:grid-cols-6';
         default:
-          return 'grid-cols-2 md:grid-cols-4';
+          return 'grid-cols-4';
       }
     };
 
-    const isFormReady = (): { ok: boolean; missing: string[] } => {
+    const isFormReady = (): {
+      ok: boolean;
+      missing: string[];
+      missingPhoto: boolean;
+      missingName: boolean;
+      missingContact: boolean;
+      invalidEmail: boolean;
+    } => {
       const missing: string[] = [];
-      if (selectedSet.size === 0) missing.push('wybierz co najmniej 1 zdjęcie');
-      if (draft.client.name.trim() === '') missing.push('podaj imię i nazwisko');
+      const missingPhoto = selectedSet.size === 0;
+      const missingName = draft.client.name.trim() === '';
       const hasContact = [
         draft.client.telegram,
         draft.client.email,
@@ -256,8 +298,23 @@ export async function renderClientAlbum(
         draft.client.instagram,
         draft.client.facebook,
       ].some((v) => v.trim() !== '');
-      if (!hasContact) missing.push('podaj min. 1 formę kontaktu');
-      return { ok: missing.length === 0, missing };
+      const missingContact = !hasContact;
+      const emailTrimmed = draft.client.email.trim();
+      const invalidEmail = emailTrimmed !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrimmed);
+
+      if (missingPhoto) missing.push('wybierz co najmniej 1 zdjęcie');
+      if (missingName) missing.push('podaj imię i nazwisko');
+      if (missingContact) missing.push('podaj min. 1 formę kontaktu');
+      if (invalidEmail) missing.push('popraw format adresu e-mail');
+
+      return {
+        ok: missing.length === 0,
+        missing,
+        missingPhoto,
+        missingName,
+        missingContact,
+        invalidEmail,
+      };
     };
 
     const renderGallery = (): void => {
@@ -273,49 +330,62 @@ export async function renderClientAlbum(
 
       root.innerHTML = `
         <div class="min-h-screen flex flex-col">
-          <header class="bg-white border-b border-neutral-200 sticky top-0 z-30">
+          <header class="bg-white dark:bg-neutral-900 border-b border-neutral-200 dark:border-neutral-800 sticky top-0 z-30">
             <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h1 class="text-base font-semibold">${escHtml(publicInfo.album.publicTitle)}</h1>
-                <p class="text-xs text-neutral-500">Wybrano <strong id="header-sel-count">${selectedSet.size}</strong> z ${photos.length} zdjęć (zapis roboczy lokalnie)</p>
+              <div class="flex items-center gap-2.5 min-w-0">
+                <h1 class="text-base font-semibold truncate">${escHtml(publicInfo.album.publicTitle)}</h1>
+                <span class="text-neutral-300 dark:text-neutral-700 select-none">|</span>
+                <span class="text-xs font-mono text-neutral-500 dark:text-neutral-400 shrink-0">${photos.length} zdjęć</span>
               </div>
 
               <div class="flex flex-wrap items-center gap-2">
-                <div class="inline-flex border border-neutral-300 rounded-lg overflow-hidden bg-white">
-                  <button type="button" data-filter="all" data-testid="filter-all" class="px-3 py-1.5 text-xs font-medium ${filterMode === 'all' ? 'bg-neutral-900 text-white' : 'text-neutral-700 hover:bg-neutral-100'}">
+                <div class="inline-flex border border-neutral-300 dark:border-neutral-700 rounded-lg overflow-hidden bg-white dark:bg-neutral-950">
+                  <button type="button" data-filter="all" data-testid="filter-all" class="px-3 py-1.5 text-xs font-medium ${filterMode === 'all' ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900' : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'}">
                     Wszystkie (${photos.length})
                   </button>
-                  <button type="button" data-filter="selected" data-testid="filter-selected" class="px-3 py-1.5 text-xs font-medium ${filterMode === 'selected' ? 'bg-neutral-900 text-white' : 'text-neutral-700 hover:bg-neutral-100'}">
+                  <button type="button" data-filter="selected" data-testid="filter-selected" class="px-3 py-1.5 text-xs font-medium ${filterMode === 'selected' ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900' : 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'}">
                     Wybrane (${selectedSet.size})
                   </button>
                 </div>
 
-                <div class="hidden sm:inline-flex border border-neutral-300 rounded-lg overflow-hidden bg-white">
-                  ${[2, 3, 4, 5, 6]
+                <div class="inline-flex border border-neutral-300 dark:border-neutral-700 rounded-lg overflow-hidden bg-white dark:bg-neutral-950" title="Liczba zdjęć w rzędzie">
+                  ${[1, 2, 3, 4, 5, 6]
                     .map(
                       (c) => `
-                    <button type="button" data-cols="${c}" class="px-2.5 py-1.5 text-xs ${columns === c ? 'bg-neutral-900 text-white font-medium' : 'text-neutral-600 hover:bg-neutral-100'}">${c}</button>`
+                    <button type="button" data-cols="${c}" class="${c >= 5 ? 'hidden sm:inline-flex ' : ''}px-2 sm:px-2.5 py-1.5 text-xs ${columns === c ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium' : 'text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800'}">${c}</button>`
                     )
                     .join('')}
                 </div>
 
-                <button id="clear-all-sel-btn" type="button" class="${selectedSet.size > 0 ? '' : 'hidden'} px-2.5 py-1.5 text-xs border border-neutral-300 rounded-lg hover:bg-neutral-100">Wyczyść wybór</button>
+                <button id="toggle-filenames-btn" data-testid="toggle-filenames-btn" type="button" title="Pokaż / ukryj nazwy plików"
+                  class="px-2.5 py-1.5 text-xs border rounded-lg inline-flex items-center gap-1.5 ${
+                    showFilenames
+                      ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 border-neutral-900 dark:border-neutral-100 font-medium'
+                      : 'border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                  }">
+                  ${icon('FileText', 'w-3.5 h-3.5')}
+                  <span class="hidden sm:inline">Nazwy</span>
+                </button>
 
-                <a id="go-order-btn" href="#order-section" class="px-3 py-1.5 text-xs font-medium bg-neutral-900 text-white rounded-lg hover:bg-neutral-800">
+                <button id="clear-all-sel-btn" type="button" class="${selectedSet.size > 0 ? '' : 'hidden'} px-2.5 py-1.5 text-xs border border-neutral-300 dark:border-neutral-700 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800">Wyczyść wybór</button>
+
+                <button id="go-order-btn" type="button" class="px-3 py-1.5 text-xs font-medium bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 rounded-lg hover:bg-neutral-800 dark:hover:bg-neutral-200">
                   Przejdź do wysyłki (${selectedSet.size})
-                </a>
+                </button>
+
+                ${themeToggleButtonHtml()}
               </div>
             </div>
 
             ${
               allTags.length > 0
                 ? `<div class="max-w-7xl mx-auto px-4 pb-2.5 flex flex-wrap items-center gap-1.5 text-xs">
-                     <span class="text-neutral-400 inline-flex items-center gap-1">${icon('Tag', 'w-3 h-3')} Tagi:</span>
-                     <button type="button" data-tag="" class="px-2 py-0.5 rounded border ${activeTag === null ? 'bg-neutral-900 text-white border-neutral-900' : 'border-neutral-200 hover:bg-neutral-100'}">Wszystkie</button>
+                     <span class="text-neutral-400 dark:text-neutral-500 inline-flex items-center gap-1">${icon('Tag', 'w-3 h-3')} Tagi:</span>
+                     <button type="button" data-tag="" class="px-2 py-0.5 rounded border ${activeTag === null ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 border-neutral-900 dark:border-neutral-100' : 'border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800'}">Wszystkie</button>
                      ${allTags
                        .map(
                          (tag) => `
-                       <button type="button" data-tag="${escHtml(tag)}" class="px-2 py-0.5 rounded border ${activeTag === tag ? 'bg-neutral-900 text-white border-neutral-900' : 'border-neutral-200 hover:bg-neutral-100'}">${escHtml(tag)}</button>`
+                       <button type="button" data-tag="${escHtml(tag)}" class="px-2 py-0.5 rounded border ${activeTag === tag ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 border-neutral-900 dark:border-neutral-100' : 'border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800'}">${escHtml(tag)}</button>`
                        )
                        .join('')}
                    </div>`
@@ -326,7 +396,7 @@ export async function renderClientAlbum(
           <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-6 space-y-10">
             ${
               visible.length === 0
-                ? `<div class="bg-white border border-neutral-200 rounded-xl p-10 text-center text-sm text-neutral-500">
+                ? `<div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-10 text-center text-sm text-neutral-500 dark:text-neutral-400">
                      Brak zdjęć spełniających bieżący filtr.
                    </div>`
                 : `<div class="grid ${gridColsClass(columns)} gap-3">
@@ -336,29 +406,31 @@ export async function renderClientAlbum(
                         const note = notesById[photo.id] ?? '';
                         const cachedThumb = pool.getCachedThumb(photo.thumbUrl);
                         return `
-                          <article data-testid="client-photo-card" data-photo-id="${photo.id}" class="bg-white border ${isSel ? 'border-neutral-900 ring-2 ring-neutral-900/20' : 'border-neutral-200'} rounded-lg overflow-hidden flex flex-col">
-                            <div class="aspect-square bg-neutral-100 relative group cursor-pointer" data-open-lb="${visIdx}">
+                          <article data-testid="client-photo-card" data-photo-id="${photo.id}" class="bg-white dark:bg-neutral-900 border-2 ${isSel ? 'border-neutral-900 dark:border-white outline outline-2 -outline-offset-2 outline-neutral-900 dark:outline-white' : 'border-neutral-200 dark:border-neutral-800'} rounded-lg overflow-hidden flex flex-col">
+                            <div class="w-full aspect-square bg-neutral-100 dark:bg-neutral-800 relative overflow-hidden shrink-0 flex items-center justify-center group cursor-pointer" data-open-lb="${visIdx}">
                               <img data-enc-src="${escHtml(photo.thumbUrl)}" ${cachedThumb ? `src="${escHtml(cachedThumb)}" data-loaded="1"` : ''} alt="${escHtml(photo.meta.originalName)}"
-                                class="w-full h-full object-contain ${cachedThumb ? '' : 'opacity-0'} transition-opacity" />
-                              <span data-enc-error class="hidden text-xs text-neutral-400 absolute inset-0 flex items-center justify-center">Błąd zdjęcia</span>
+                                class="absolute inset-0 w-full h-full object-contain ${cachedThumb ? '' : 'opacity-0'} transition-opacity" />
+                              <span data-enc-error class="hidden text-xs text-neutral-400 dark:text-neutral-500 absolute inset-0 flex items-center justify-center">Błąd zdjęcia</span>
+                              <button type="button" data-edit-note="${photo.id}" data-testid="photo-note-btn" title="Uwaga do zdjęcia"
+                                class="${isSel ? '' : 'hidden '}z-10 absolute top-2 left-2 p-1.5 rounded-full border shadow-sm ${
+                                  note
+                                    ? 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/90 border-amber-300 dark:border-amber-700'
+                                    : 'bg-white/95 dark:bg-neutral-900/90 text-neutral-700 dark:text-neutral-200 border-neutral-300 dark:border-neutral-700 hover:bg-white dark:hover:bg-neutral-800'
+                                }">
+                                ${icon('MessageSquare', 'w-4 h-4')}
+                              </button>
                               <button type="button" data-toggle-sel="${photo.id}" data-testid="photo-select-btn" aria-label="Wybierz zdjęcie"
-                                class="absolute top-2 right-2 p-1.5 rounded-full border shadow-sm ${
+                                class="z-10 absolute top-2 right-2 p-1.5 rounded-full border transition-colors ${
                                   isSel
-                                    ? 'bg-neutral-900 text-white border-neutral-900'
-                                    : 'bg-white/95 text-neutral-700 border-neutral-300 hover:bg-white'
+                                    ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 border-neutral-900 dark:border-neutral-100 shadow-sm'
+                                    : 'bg-neutral-900/35 text-neutral-200/75 border-white/25 hover:bg-neutral-900/60 hover:text-white hover:border-white/45'
                                 }">
                                 ${icon(isSel ? 'Check' : 'Circle', 'w-4 h-4')}
                               </button>
                             </div>
-                            <div class="p-2 space-y-1.5">
-                              <div class="flex items-center justify-between gap-1">
-                                <span class="text-xs font-medium truncate" title="${escHtml(photo.meta.originalName)}">${escHtml(photo.meta.originalName)}</span>
-                                <button type="button" data-edit-note="${photo.id}" data-testid="photo-note-btn" title="Uwaga do zdjęcia"
-                                  class="${isSel ? '' : 'hidden '}p-1 rounded text-xs ${note ? 'text-amber-700 bg-amber-50' : 'text-neutral-500 hover:bg-neutral-100'}">
-                                  ${icon('MessageSquare', 'w-3.5 h-3.5')}
-                                </button>
-                              </div>
-                              <div data-testid="photo-note-preview" class="${isSel && note ? '' : 'hidden '}text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded px-1.5 py-1 truncate" title="${escHtml(note)}">${escHtml(note)}</div>
+                            <div data-card-meta class="${showFilenames || (isSel && note) ? '' : 'hidden '}p-2 space-y-1.5">
+                              <div class="${showFilenames ? '' : 'hidden '}text-xs font-medium truncate" title="${escHtml(photo.meta.originalName)}">${escHtml(photo.meta.originalName)}</div>
+                              <div data-testid="photo-note-preview" class="${isSel && note ? '' : 'hidden '}text-[11px] text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 rounded px-1.5 py-1 truncate" title="${escHtml(note)}">${escHtml(note)}</div>
                             </div>
                           </article>
                         `;
@@ -367,59 +439,87 @@ export async function renderClientAlbum(
                   </div>`
             }
 
-            <section id="order-section" class="bg-white border border-neutral-200 rounded-xl p-6 max-w-2xl mx-auto space-y-5">
+            <section id="order-section" class="scroll-mt-28 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 max-w-2xl mx-auto space-y-5">
               <div>
                 <h2 class="text-lg font-semibold">Wyślij swój wybór do fotografa</h2>
-                <p class="text-xs text-neutral-500">Wybrano <strong id="order-sel-count">${selectedSet.size}</strong> zdjęć. Podaj imię oraz co najmniej jedną formę kontaktu.</p>
+                <p class="text-xs text-neutral-500 dark:text-neutral-400">
+                  Wybrano <strong id="order-sel-count" class="${validation.missingPhoto ? 'text-blue-600 dark:text-blue-400' : ''}">${selectedSet.size}</strong> zdjęć. Podaj imię oraz co najmniej jedną formę kontaktu.
+                </p>
               </div>
 
-              <div id="submit-error" class="hidden p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg"></div>
+              <div id="submit-error" class="hidden p-3 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 rounded-lg"></div>
 
-              <form id="client-order-form" data-testid="order-form" class="space-y-3" novalidate>
+              <form id="client-order-form" data-testid="order-form" class="space-y-4" novalidate>
                 <div>
-                  <label class="block text-xs font-medium text-neutral-700 mb-1">Imię i nazwisko *</label>
-                  <input name="name" type="text" required value="${escHtml(draft.client.name)}"
-                    class="w-full px-3 py-2 text-sm border border-neutral-300 rounded-lg" />
+                  <label class="flex items-center justify-between text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+                    <span>Imię i nazwisko *</span>
+                    <span id="name-req-badge" class="${validation.missingName ? '' : 'hidden '}text-[11px] font-medium text-blue-600 dark:text-blue-400">Wymagane</span>
+                  </label>
+                  <input id="order-name-input" name="name" type="text" required value="${escHtml(draft.client.name)}"
+                    class="w-full px-3 py-2 text-sm bg-white dark:bg-neutral-950 border rounded-lg transition-colors ${
+                      validation.missingName
+                        ? 'border-blue-500 dark:border-blue-400/80 ring-1 ring-blue-500/25'
+                        : 'border-neutral-300 dark:border-neutral-700'
+                    }" />
                 </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label class="block text-xs font-medium text-neutral-700 mb-1">Telegram (preferowany)</label>
-                    <input name="telegram" type="text" placeholder="@nick" value="${escHtml(draft.client.telegram)}"
-                      class="w-full px-3 py-2 text-sm border border-neutral-300 rounded-lg" />
+                <div id="order-contact-group" class="rounded-lg border p-3.5 space-y-3 transition-colors ${
+                  validation.missingContact
+                    ? 'border-blue-400 dark:border-blue-500/70 bg-blue-50/40 dark:bg-blue-950/20'
+                    : 'border-neutral-200 dark:border-neutral-800 bg-neutral-50/50 dark:bg-neutral-950/40'
+                }">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-xs font-medium text-neutral-700 dark:text-neutral-300">Dane kontaktowe *</span>
+                    <span id="contact-req-badge" class="text-[11px] font-medium ${
+                      validation.missingContact ? 'text-blue-700 dark:text-blue-400' : 'text-neutral-500 dark:text-neutral-400'
+                    }">${validation.missingContact ? 'Wymagana min. 1 forma kontaktu' : 'OK — podano kontakt'}</span>
                   </div>
-                  <div>
-                    <label class="block text-xs font-medium text-neutral-700 mb-1">E-mail</label>
-                    <input name="email" type="email" placeholder="jan@example.com" value="${escHtml(draft.client.email)}"
-                      class="w-full px-3 py-2 text-sm border border-neutral-300 rounded-lg" />
-                  </div>
-                  <div>
-                    <label class="block text-xs font-medium text-neutral-700 mb-1">Telefon</label>
-                    <input name="phone" type="tel" placeholder="+48..." value="${escHtml(draft.client.phone)}"
-                      class="w-full px-3 py-2 text-sm border border-neutral-300 rounded-lg" />
-                  </div>
-                  <div>
-                    <label class="block text-xs font-medium text-neutral-700 mb-1">Instagram</label>
-                    <input name="instagram" type="text" placeholder="@profil" value="${escHtml(draft.client.instagram)}"
-                      class="w-full px-3 py-2 text-sm border border-neutral-300 rounded-lg" />
-                  </div>
-                  <div class="sm:col-span-2">
-                    <label class="block text-xs font-medium text-neutral-700 mb-1">Facebook</label>
-                    <input name="facebook" type="text" placeholder="Imię / link do profilu" value="${escHtml(draft.client.facebook)}"
-                      class="w-full px-3 py-2 text-sm border border-neutral-300 rounded-lg" />
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">Telegram (preferowany)</label>
+                      <input name="telegram" type="text" placeholder="@nick" value="${escHtml(draft.client.telegram)}"
+                        class="w-full px-3 py-2 text-sm bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 rounded-lg" />
+                    </div>
+                    <div>
+                      <label class="flex items-center justify-between text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
+                        <span>E-mail</span>
+                        <span id="email-format-badge" class="${validation.invalidEmail ? '' : 'hidden '}text-[11px] font-medium text-red-600 dark:text-red-400">Nieprawidłowy format</span>
+                      </label>
+                      <input id="order-email-input" name="email" type="email" placeholder="jan@example.com" value="${escHtml(draft.client.email)}"
+                        class="w-full px-3 py-2 text-sm bg-white dark:bg-neutral-950 border rounded-lg transition-colors ${
+                          validation.invalidEmail
+                            ? 'border-red-500 dark:border-red-500/80 ring-1 ring-red-500/30'
+                            : 'border-neutral-300 dark:border-neutral-700'
+                        }" />
+                    </div>
+                    <div>
+                      <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">Telefon</label>
+                      <input name="phone" type="tel" placeholder="+48..." value="${escHtml(draft.client.phone)}"
+                        class="w-full px-3 py-2 text-sm bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 rounded-lg" />
+                    </div>
+                    <div>
+                      <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">Instagram</label>
+                      <input name="instagram" type="text" placeholder="@profil" value="${escHtml(draft.client.instagram)}"
+                        class="w-full px-3 py-2 text-sm bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 rounded-lg" />
+                    </div>
+                    <div class="sm:col-span-2">
+                      <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">Facebook</label>
+                      <input name="facebook" type="text" placeholder="Imię / link do profilu" value="${escHtml(draft.client.facebook)}"
+                        class="w-full px-3 py-2 text-sm bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 rounded-lg" />
+                    </div>
                   </div>
                 </div>
                 <div>
-                  <label class="block text-xs font-medium text-neutral-700 mb-1">Ogólne uwagi do sesji</label>
+                  <label class="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">Ogólne uwagi do sesji</label>
                   <textarea name="notes" rows="3" placeholder="Dodatkowe wskazówki dla fotografa..."
-                    class="w-full px-3 py-2 text-sm border border-neutral-300 rounded-lg">${escHtml(draft.client.notes)}</textarea>
+                    class="w-full px-3 py-2 text-sm bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 rounded-lg">${escHtml(draft.client.notes)}</textarea>
                 </div>
 
-                <div id="validation-hint" class="${validation.ok ? 'hidden' : ''} text-xs text-neutral-600 bg-neutral-50 border border-neutral-200 rounded-lg p-2.5">
+                <div id="validation-hint" class="${validation.ok ? 'hidden ' : ''}text-xs text-blue-900 dark:text-blue-200 bg-blue-50 dark:bg-blue-950/40 border border-blue-300 dark:border-blue-700/70 rounded-lg p-3">
                   Aby wysłać: ${escHtml(validation.missing.join(', '))}.
                 </div>
 
                 <button id="order-submit-btn" data-testid="order-submit" type="submit" ${!validation.ok || isSubmitting ? 'disabled' : ''}
-                  class="w-full py-2.5 px-4 text-sm font-medium bg-neutral-900 text-white rounded-lg hover:bg-neutral-800 disabled:opacity-40 inline-flex items-center justify-center gap-2">
+                  class="w-full py-2.5 px-4 text-sm font-medium bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 rounded-lg hover:bg-neutral-800 dark:hover:bg-neutral-200 disabled:opacity-40 inline-flex items-center justify-center gap-2">
                   ${icon('Send', 'w-4 h-4')}
                   <span id="order-submit-label">${isSubmitting ? 'Wysyłanie...' : `Wyślij wybór (${selectedSet.size})`}</span>
                 </button>
@@ -430,63 +530,110 @@ export async function renderClientAlbum(
           </main>
         </div>
 
-        <div id="note-modal" class="hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <div class="bg-white border border-neutral-200 rounded-xl w-full max-w-md p-5 space-y-3">
+        <div id="note-modal" class="hidden fixed inset-0 z-50 bg-black/40 dark:bg-black/70 flex items-center justify-center p-4">
+          <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl w-full max-w-md p-5 space-y-3">
             <div class="flex items-center justify-between">
               <h3 id="note-modal-title" class="text-sm font-semibold">Uwaga do zdjęcia</h3>
-              <button type="button" id="note-modal-close" class="p-1 text-neutral-500">${icon('X', 'w-4 h-4')}</button>
+              <button type="button" id="note-modal-close" class="p-1 text-neutral-500 dark:text-neutral-400">${icon('X', 'w-4 h-4')}</button>
             </div>
             <textarea id="note-modal-input" rows="3" placeholder="np. Proszę o usunięcie elementu w tle lub wersję czarno-białą..."
-              class="w-full px-3 py-2 text-sm border border-neutral-300 rounded-lg"></textarea>
+              class="w-full px-3 py-2 text-sm bg-white dark:bg-neutral-950 border border-neutral-300 dark:border-neutral-700 rounded-lg"></textarea>
             <div class="flex justify-end gap-2">
-              <button type="button" id="note-modal-cancel" class="px-3 py-1.5 text-xs border border-neutral-300 rounded-lg">Anuluj</button>
-              <button type="button" id="note-modal-save" data-testid="note-modal-save" class="px-4 py-1.5 text-xs font-medium bg-neutral-900 text-white rounded-lg">Zapisz uwagę</button>
+              <button type="button" id="note-modal-cancel" class="px-3 py-1.5 text-xs border border-neutral-300 dark:border-neutral-700 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800">Anuluj</button>
+              <button type="button" id="note-modal-save" data-testid="note-modal-save" class="px-4 py-1.5 text-xs font-medium bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 rounded-lg">Zapisz uwagę</button>
             </div>
           </div>
         </div>
 
         <div id="lightbox-modal" data-testid="lightbox-modal" class="hidden fixed inset-0 z-50 bg-black/95 text-white flex flex-col">
-          <div class="px-4 py-3 flex items-center justify-between border-b border-white/10">
-            <div class="text-xs sm:text-sm">
-              <span id="lb-counter" data-testid="lightbox-counter" class="text-neutral-400 mr-2"></span>
-              <span id="lb-filename" data-testid="lightbox-filename" class="font-medium"></span>
+          <div class="px-4 py-3 flex items-center justify-between gap-3 border-b border-white/10">
+            <div class="flex items-center gap-2 min-w-0 font-mono text-xs sm:text-sm tabular-nums">
+              <span id="lb-counter" data-testid="lightbox-counter" class="px-2.5 py-1 rounded-md bg-white/10 border border-white/10 text-neutral-200 shrink-0"></span>
+              <span id="lb-filename" data-testid="lightbox-filename" class="px-2.5 py-1 rounded-md bg-white/5 border border-white/10 text-white truncate min-w-0"></span>
+              <span id="lb-selected-count" class="px-2.5 py-1 rounded-md bg-white/10 border border-white/10 text-neutral-200 shrink-0"></span>
             </div>
-            <div class="flex items-center gap-2">
-              <button type="button" id="lb-select-btn" data-testid="lightbox-select-btn" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-white/30 hover:bg-white/10 inline-flex items-center gap-1.5"></button>
-              <button type="button" id="lb-close-btn" data-testid="lightbox-close" class="p-1.5 rounded-lg hover:bg-white/10">${icon('X', 'w-5 h-5')}</button>
-            </div>
+            <button type="button" id="lb-close-btn" data-testid="lightbox-close" class="p-1.5 rounded-lg hover:bg-white/10 shrink-0">${icon('X', 'w-5 h-5')}</button>
           </div>
           <div id="lb-stage" class="flex-1 relative flex items-center justify-center p-4 overflow-hidden select-none">
-            <button type="button" id="lb-prev-btn" data-testid="lightbox-prev" class="absolute left-3 p-2 rounded-full bg-black/50 hover:bg-black/80">${icon('ChevronLeft', 'w-6 h-6')}</button>
+            <button type="button" id="lb-prev-btn" data-testid="lightbox-prev" aria-label="Poprzednie zdjęcie"
+              class="absolute inset-y-8 left-0 w-16 sm:w-24 z-10 flex items-center justify-start pl-2 sm:pl-4 group cursor-pointer focus:outline-none">
+              <span class="p-2 rounded-full bg-black/50 group-hover:bg-black/80 transition-colors">${icon('ChevronLeft', 'w-6 h-6')}</span>
+            </button>
             <div id="lb-loader" class="text-xs text-neutral-400">Deszyfrowanie pełnego zdjęcia...</div>
             <img id="lb-img" data-testid="lightbox-img" alt="" class="hidden max-h-full max-w-full object-contain" />
-            <button type="button" id="lb-next-btn" data-testid="lightbox-next" class="absolute right-3 p-2 rounded-full bg-black/50 hover:bg-black/80">${icon('ChevronRight', 'w-6 h-6')}</button>
+            <button type="button" id="lb-next-btn" data-testid="lightbox-next" aria-label="Następne zdjęcie"
+              class="absolute inset-y-8 right-0 w-16 sm:w-24 z-10 flex items-center justify-end pr-2 sm:pr-4 group cursor-pointer focus:outline-none">
+              <span class="p-2 rounded-full bg-black/50 group-hover:bg-black/80 transition-colors">${icon('ChevronRight', 'w-6 h-6')}</span>
+            </button>
           </div>
-          <div id="lb-note-bar" class="px-4 py-3 border-t border-white/10 flex flex-wrap items-center justify-center gap-2 bg-black/60">
-            <input id="lb-note-input" data-testid="lightbox-note-input" type="text" placeholder="Wskazówka do retuszu dla tego zdjęcia..."
-              class="w-full max-w-md px-3 py-1.5 text-xs bg-neutral-900 border border-white/20 rounded-lg text-white" />
+          <div class="px-4 py-3 border-t border-white/10 bg-black/80 flex flex-col items-center gap-2.5">
+            <button type="button" id="lb-select-btn" data-testid="lightbox-select-btn"
+              class="w-32 py-2 text-xs font-semibold rounded-full border border-white/40 hover:bg-white/10 inline-flex items-center justify-center gap-1.5 transition-colors"></button>
+            <div id="lb-note-bar" class="invisible pointer-events-none w-full max-w-lg flex items-center gap-2">
+              <input id="lb-note-input" data-testid="lightbox-note-input" type="text" placeholder="Wskazówka do retuszu dla tego zdjęcia..."
+                class="flex-1 min-w-0 px-3 py-1.5 text-xs bg-neutral-900 border border-white/20 rounded-lg text-white" />
+              <button type="button" id="lb-note-save-btn" data-testid="lightbox-note-save"
+                class="px-3 py-1.5 text-xs font-medium rounded-lg border border-white/30 bg-white text-neutral-900 hover:bg-neutral-200 inline-flex items-center gap-1 shrink-0">
+                ${icon('Check', 'w-3.5 h-3.5')} <span>Zapisz</span>
+              </button>
+            </div>
           </div>
         </div>
 
         ${
-          submissionResult
-            ? `<div id="result-modal" data-testid="result-modal" class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-                 <div class="bg-white border border-neutral-200 rounded-xl w-full max-w-lg p-6 space-y-4">
-                   <div class="flex items-center justify-between">
-                     <h3 class="text-base font-semibold inline-flex items-center gap-2">${icon('CheckCircle2', 'w-5 h-5 text-emerald-600')} Wybór został wysłany!</h3>
-                     <button type="button" id="res-close-btn" class="p-1 text-neutral-500">${icon('X', 'w-4 h-4')}</button>
+          showLayoutHint
+            ? `<div id="layout-hint-modal" data-testid="layout-hint-modal" role="dialog" aria-label="Wskazówka układu galerii"
+                 class="fixed bottom-4 inset-x-4 sm:left-auto sm:right-4 sm:w-80 z-40 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 rounded-xl shadow-xl p-4 space-y-3">
+                 <div class="flex items-start justify-between gap-2">
+                   <div class="text-xs font-semibold text-neutral-900 dark:text-neutral-100">Dostosuj widok galerii</div>
+                   <button type="button" id="layout-hint-close-x" aria-label="Zamknij" class="p-0.5 text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-100">${icon('X', 'w-4 h-4')}</button>
+                 </div>
+                 <p class="text-xs text-neutral-600 dark:text-neutral-400">
+                   W górnym pasku możesz zmienić liczbę zdjęć wyświetlanych w jednym rzędzie lub wybrać układ poniżej:
+                 </p>
+                 <div class="flex items-center justify-between gap-2">
+                   <div class="inline-flex border border-neutral-300 dark:border-neutral-700 rounded-lg overflow-hidden bg-white dark:bg-neutral-950">
+                     ${[1, 2, 3, 4, 5, 6]
+                       .map(
+                         (c) => `
+                       <button type="button" data-hint-cols="${c}" class="${c >= 5 ? 'hidden sm:inline-flex ' : ''}px-2.5 py-1 text-xs ${columns === c ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 font-medium' : 'text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800'}">${c}</button>`
+                       )
+                       .join('')}
                    </div>
-                   <p class="text-xs text-neutral-600">Numer zgłoszenia: <strong>#${submissionResult.id}</strong>. Zapisano ${submissionResult.items.length} zdjęć.</p>
-                   <textarea readonly rows="6" class="w-full p-2.5 text-xs font-mono border border-neutral-200 rounded-lg bg-neutral-50">${escHtml(submissionResult.summaryText)}</textarea>
-                   <div id="zip-status" class="hidden text-xs text-neutral-600"></div>
+                   <button type="button" id="layout-hint-ok" class="px-3 py-1.5 text-xs font-medium bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 rounded-lg hover:bg-neutral-800 dark:hover:bg-neutral-200">
+                     Rozumiem
+                   </button>
+                 </div>
+               </div>`
+            : ''
+        }
+
+        ${
+          submissionResult
+            ? `<div id="result-modal" data-testid="result-modal" class="fixed inset-0 z-50 bg-black/50 dark:bg-black/75 flex items-center justify-center p-4">
+                 <div class="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl w-full max-w-lg p-6 space-y-4">
+                   <div class="flex items-center justify-between">
+                     <h3 class="text-base font-semibold inline-flex items-center gap-2">${icon('CheckCircle2', 'w-5 h-5 text-emerald-600 dark:text-emerald-400')} Wybór został wysłany!</h3>
+                     <button type="button" id="res-close-btn" class="p-1 text-neutral-500 dark:text-neutral-400">${icon('X', 'w-4 h-4')}</button>
+                   </div>
+                   <p class="text-xs text-neutral-600 dark:text-neutral-400">Numer zgłoszenia: <strong>#${submissionResult.id}</strong>. Zapisano ${submissionResult.items.length} zdjęć.</p>
+                   <p class="text-xs text-blue-900 dark:text-blue-200 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/70 rounded-lg p-2.5">
+                     Możesz skopiować swój wybór i wysłać go bezpośrednio fotografowi — może to przyspieszyć realizację.
+                   </p>
+                   <textarea readonly rows="6" class="w-full p-2.5 text-xs font-mono border border-neutral-200 dark:border-neutral-700 rounded-lg bg-neutral-50 dark:bg-neutral-950">${escHtml(submissionResult.summaryText)}</textarea>
+                   <div id="zip-status" class="hidden text-xs text-neutral-600 dark:text-neutral-400"></div>
                    <div class="flex flex-wrap gap-2">
-                     <button type="button" id="res-copy-btn" class="px-3 py-2 text-xs border border-neutral-300 rounded-lg hover:bg-neutral-100 inline-flex items-center gap-1.5">
+                     <button type="button" id="res-copy-btn" class="px-3 py-2 text-xs border border-neutral-300 dark:border-neutral-700 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 inline-flex items-center gap-1.5">
                        ${icon('Copy', 'w-3.5 h-3.5')} Kopiuj podsumowanie
                      </button>
-                     <button type="button" id="res-zip-btn" data-testid="result-zip-btn" class="px-3 py-2 text-xs font-medium bg-neutral-900 text-white rounded-lg hover:bg-neutral-800 inline-flex items-center gap-1.5">
-                       ${icon('Download', 'w-3.5 h-3.5')} Pobierz wybrane (.zip)
-                     </button>
-                     <button type="button" id="res-clear-draft-btn" class="px-3 py-2 text-xs border border-neutral-300 rounded-lg hover:bg-neutral-100">
+                     ${
+                       publicInfo.album.allowZipDownload
+                         ? `<button type="button" id="res-zip-btn" data-testid="result-zip-btn" class="px-3 py-2 text-xs font-medium bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 rounded-lg hover:bg-neutral-800 dark:hover:bg-neutral-200 inline-flex items-center gap-1.5">
+                              ${icon('Download', 'w-3.5 h-3.5')} Pobierz wybrane (.zip)
+                            </button>`
+                         : ''
+                     }
+                     <button type="button" id="res-clear-draft-btn" class="px-3 py-2 text-xs border border-neutral-300 dark:border-neutral-700 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800">
                        Wyczyść wybór roboczy
                      </button>
                    </div>
@@ -523,25 +670,37 @@ export async function renderClientAlbum(
       const note = notesById[photoId] ?? '';
 
       card.classList.toggle('border-neutral-900', isSel);
-      card.classList.toggle('ring-2', isSel);
-      card.classList.toggle('ring-neutral-900/20', isSel);
+      card.classList.toggle('dark:border-white', isSel);
+      card.classList.toggle('outline', isSel);
+      card.classList.toggle('outline-2', isSel);
+      card.classList.toggle('-outline-offset-2', isSel);
+      card.classList.toggle('outline-neutral-900', isSel);
+      card.classList.toggle('dark:outline-white', isSel);
       card.classList.toggle('border-neutral-200', !isSel);
+      card.classList.toggle('dark:border-neutral-800', !isSel);
 
       const selBtn = card.querySelector<HTMLButtonElement>('[data-toggle-sel]');
       if (selBtn) {
-        selBtn.className = `absolute top-2 right-2 p-1.5 rounded-full border shadow-sm ${
+        selBtn.className = `z-10 absolute top-2 right-2 p-1.5 rounded-full border transition-colors ${
           isSel
-            ? 'bg-neutral-900 text-white border-neutral-900'
-            : 'bg-white/95 text-neutral-700 border-neutral-300 hover:bg-white'
+            ? 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900 border-neutral-900 dark:border-neutral-100 shadow-sm'
+            : 'bg-neutral-900/35 text-neutral-200/75 border-white/25 hover:bg-neutral-900/60 hover:text-white hover:border-white/45'
         }`;
         selBtn.replaceChildren(iconSvg(isSel ? 'Check' : 'Circle', 'w-4 h-4'));
       }
 
       const noteBtn = card.querySelector<HTMLButtonElement>('[data-edit-note]');
       if (noteBtn) {
-        noteBtn.className = `${isSel ? '' : 'hidden '}p-1 rounded text-xs ${
-          note ? 'text-amber-700 bg-amber-50' : 'text-neutral-500 hover:bg-neutral-100'
+        noteBtn.className = `${isSel ? '' : 'hidden '}z-10 absolute top-2 left-2 p-1.5 rounded-full border shadow-sm ${
+          note
+            ? 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/90 border-amber-300 dark:border-amber-700'
+            : 'bg-white/95 dark:bg-neutral-900/90 text-neutral-700 dark:text-neutral-200 border-neutral-300 dark:border-neutral-700 hover:bg-white dark:hover:bg-neutral-800'
         }`;
+      }
+
+      const cardMeta = card.querySelector<HTMLElement>('[data-card-meta]');
+      if (cardMeta) {
+        cardMeta.classList.toggle('hidden', !showFilenames && !(isSel && note));
       }
 
       const notePreview = card.querySelector<HTMLElement>('[data-testid="photo-note-preview"]');
@@ -552,10 +711,69 @@ export async function renderClientAlbum(
       }
     };
 
-    const syncSelectionUi = (photoIds?: number[]): void => {
-      const headerCount = root.querySelector<HTMLElement>('#header-sel-count');
-      if (headerCount) headerCount.textContent = String(selectedSet.size);
+    const syncOrderValidationUi = (): void => {
+      const check = isFormReady();
 
+      const orderCount = root.querySelector<HTMLElement>('#order-sel-count');
+      if (orderCount) {
+        orderCount.textContent = String(selectedSet.size);
+        orderCount.classList.toggle('text-blue-600', check.missingPhoto);
+        orderCount.classList.toggle('dark:text-blue-400', check.missingPhoto);
+      }
+
+      const nameInput = root.querySelector<HTMLInputElement>('#order-name-input');
+      if (nameInput) {
+        nameInput.classList.toggle('border-blue-500', check.missingName);
+        nameInput.classList.toggle('dark:border-blue-400/80', check.missingName);
+        nameInput.classList.toggle('ring-1', check.missingName);
+        nameInput.classList.toggle('ring-blue-500/25', check.missingName);
+        nameInput.classList.toggle('border-neutral-300', !check.missingName);
+        nameInput.classList.toggle('dark:border-neutral-700', !check.missingName);
+      }
+      root.querySelector<HTMLElement>('#name-req-badge')?.classList.toggle('hidden', !check.missingName);
+
+      const contactGroup = root.querySelector<HTMLElement>('#order-contact-group');
+      if (contactGroup) {
+        contactGroup.classList.toggle('border-blue-400', check.missingContact);
+        contactGroup.classList.toggle('dark:border-blue-500/70', check.missingContact);
+        contactGroup.classList.toggle('bg-blue-50/40', check.missingContact);
+        contactGroup.classList.toggle('dark:bg-blue-950/20', check.missingContact);
+        contactGroup.classList.toggle('border-neutral-200', !check.missingContact);
+        contactGroup.classList.toggle('dark:border-neutral-800', !check.missingContact);
+        contactGroup.classList.toggle('bg-neutral-50/50', !check.missingContact);
+        contactGroup.classList.toggle('dark:bg-neutral-950/40', !check.missingContact);
+      }
+      const contactBadge = root.querySelector<HTMLElement>('#contact-req-badge');
+      if (contactBadge) {
+        contactBadge.textContent = check.missingContact ? 'Wymagana min. 1 forma kontaktu' : 'OK — podano kontakt';
+        contactBadge.classList.toggle('text-blue-700', check.missingContact);
+        contactBadge.classList.toggle('dark:text-blue-400', check.missingContact);
+        contactBadge.classList.toggle('text-neutral-500', !check.missingContact);
+        contactBadge.classList.toggle('dark:text-neutral-400', !check.missingContact);
+      }
+
+      const emailInput = root.querySelector<HTMLInputElement>('#order-email-input');
+      if (emailInput) {
+        emailInput.classList.toggle('border-red-500', check.invalidEmail);
+        emailInput.classList.toggle('dark:border-red-500/80', check.invalidEmail);
+        emailInput.classList.toggle('ring-1', check.invalidEmail);
+        emailInput.classList.toggle('ring-red-500/30', check.invalidEmail);
+        emailInput.classList.toggle('border-neutral-300', !check.invalidEmail);
+        emailInput.classList.toggle('dark:border-neutral-700', !check.invalidEmail);
+      }
+      root.querySelector<HTMLElement>('#email-format-badge')?.classList.toggle('hidden', !check.invalidEmail);
+
+      const submitBtn = root.querySelector<HTMLButtonElement>('#order-submit-btn');
+      if (submitBtn) submitBtn.disabled = !check.ok || isSubmitting;
+
+      const valHint = root.querySelector<HTMLElement>('#validation-hint');
+      if (valHint) {
+        valHint.classList.toggle('hidden', check.ok);
+        if (!check.ok) valHint.textContent = `Aby wysłać: ${check.missing.join(', ')}.`;
+      }
+    };
+
+    const syncSelectionUi = (photoIds?: number[]): void => {
       const filterSelBtn = root.querySelector<HTMLElement>('[data-testid="filter-selected"]');
       if (filterSelBtn) filterSelBtn.textContent = `Wybrane (${selectedSet.size})`;
 
@@ -565,20 +783,10 @@ export async function renderClientAlbum(
       const goOrderBtn = root.querySelector<HTMLElement>('#go-order-btn');
       if (goOrderBtn) goOrderBtn.textContent = `Przejdź do wysyłki (${selectedSet.size})`;
 
-      const orderCount = root.querySelector<HTMLElement>('#order-sel-count');
-      if (orderCount) orderCount.textContent = String(selectedSet.size);
-
       const submitLabel = root.querySelector<HTMLElement>('#order-submit-label');
       if (submitLabel && !isSubmitting) submitLabel.textContent = `Wyślij wybór (${selectedSet.size})`;
 
-      const submitBtn = root.querySelector<HTMLButtonElement>('#order-submit-btn');
-      const valHint = root.querySelector<HTMLElement>('#validation-hint');
-      const check = isFormReady();
-      if (submitBtn) submitBtn.disabled = !check.ok || isSubmitting;
-      if (valHint) {
-        valHint.classList.toggle('hidden', check.ok);
-        if (!check.ok) valHint.textContent = `Aby wysłać: ${check.missing.join(', ')}.`;
-      }
+      syncOrderValidationUi();
 
       if (photoIds) {
         for (const id of photoIds) syncCardUi(id);
@@ -590,12 +798,33 @@ export async function renderClientAlbum(
         btn.addEventListener('click', () => {
           filterMode = btn.dataset.filter as 'all' | 'selected';
           renderGallery();
+          if (filterMode === 'selected') {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
         });
       });
 
       root.querySelectorAll<HTMLButtonElement>('[data-cols]').forEach((btn) => {
         btn.addEventListener('click', () => {
           columns = Number(btn.dataset.cols) || 4;
+          localStorage.setItem('proofing_gallery_cols', String(columns));
+          renderGallery();
+        });
+      });
+
+      const dismissLayoutHint = (): void => {
+        showLayoutHint = false;
+        localStorage.setItem('proofing_cols_hint_seen', '1');
+        root.querySelector('#layout-hint-modal')?.remove();
+      };
+      root.querySelector('#layout-hint-ok')?.addEventListener('click', dismissLayoutHint);
+      root.querySelector('#layout-hint-close-x')?.addEventListener('click', dismissLayoutHint);
+      root.querySelectorAll<HTMLButtonElement>('[data-hint-cols]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          columns = Number(btn.dataset.hintCols) || 4;
+          localStorage.setItem('proofing_gallery_cols', String(columns));
+          showLayoutHint = false;
+          localStorage.setItem('proofing_cols_hint_seen', '1');
           renderGallery();
         });
       });
@@ -605,6 +834,19 @@ export async function renderClientAlbum(
           activeTag = btn.dataset.tag || null;
           renderGallery();
         });
+      });
+
+      root.querySelector('#toggle-filenames-btn')?.addEventListener('click', () => {
+        showFilenames = !showFilenames;
+        renderGallery();
+      });
+
+      root.querySelector('#go-order-btn')?.addEventListener('click', () => {
+        const orderSection = root.querySelector<HTMLElement>('#order-section');
+        if (!orderSection) return;
+        const headerHeight = root.querySelector('header')?.getBoundingClientRect().height ?? 0;
+        const targetTop = orderSection.getBoundingClientRect().top + window.scrollY - headerHeight - 16;
+        window.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
       });
 
       root.querySelector('#clear-all-sel-btn')?.addEventListener('click', () => {
@@ -672,18 +914,31 @@ export async function renderClientAlbum(
       const lbLoader = root.querySelector<HTMLElement>('#lb-loader')!;
       const lbCounter = root.querySelector<HTMLElement>('#lb-counter')!;
       const lbFilename = root.querySelector<HTMLElement>('#lb-filename')!;
+      const lbSelectedCount = root.querySelector<HTMLElement>('#lb-selected-count')!;
       const lbSelectBtn = root.querySelector<HTMLButtonElement>('#lb-select-btn')!;
-      const lbNoteInput = root.querySelector<HTMLInputElement>('#lb-note-input')!;
       const lbNoteBar = root.querySelector<HTMLElement>('#lb-note-bar')!;
+      const lbNoteInput = root.querySelector<HTMLInputElement>('#lb-note-input')!;
+      const lbNoteSaveBtn = root.querySelector<HTMLButtonElement>('#lb-note-save-btn')!;
 
       const updateLbControls = (photo: ClientPhoto, idx: number): void => {
         lbCounter.textContent = `${idx + 1} / ${visible.length}`;
         lbFilename.textContent = photo.meta.originalName;
+        lbSelectedCount.textContent = `Wybrane: ${selectedSet.size} / ${photos.length}`;
         const isSel = selectedSet.has(photo.id);
         const span = document.createElement('span');
         span.textContent = isSel ? 'Wybrane' : 'Wybierz';
         lbSelectBtn.replaceChildren(iconSvg(isSel ? 'Check' : 'Circle', 'w-4 h-4'), span);
-        lbNoteBar.classList.toggle('hidden', !isSel);
+        lbSelectBtn.className = `w-32 py-2 text-xs font-semibold rounded-full border inline-flex items-center justify-center gap-1.5 transition-colors ${
+          isSel
+            ? 'bg-white text-neutral-900 border-white hover:bg-neutral-200'
+            : 'bg-transparent text-white border-white/40 hover:bg-white/10'
+        }`;
+        lbImg.classList.toggle('ring-2', isSel);
+        lbImg.classList.toggle('ring-white', isSel);
+        lbNoteBar.classList.toggle('invisible', !isSel);
+        lbNoteBar.classList.toggle('pointer-events-none', !isSel);
+        lbNoteInput.tabIndex = isSel ? 0 : -1;
+        lbNoteSaveBtn.tabIndex = isSel ? 0 : -1;
         lbNoteInput.value = notesById[photo.id] ?? '';
       };
 
@@ -699,7 +954,7 @@ export async function renderClientAlbum(
         const targetIndex = lightboxIndex;
         const len = visible.length;
         const lookaheadIndices: number[] = [];
-        for (const offset of [1, 2, -1, 3, -2]) {
+        for (const offset of [1, -1, 2]) {
           const candidate = (targetIndex + offset + len) % len;
           if (candidate !== targetIndex && !lookaheadIndices.includes(candidate)) {
             lookaheadIndices.push(candidate);
@@ -707,14 +962,18 @@ export async function renderClientAlbum(
         }
 
         const protectedUrls = new Set<string>([photo.fullUrl]);
-        for (const lIdx of lookaheadIndices.slice(0, 3)) {
+        for (const lIdx of lookaheadIndices) {
           protectedUrls.add(visible[lIdx].fullUrl);
         }
 
-        // Fire lookahead decryption + bitmap decode immediately in background
-        for (const lIdx of lookaheadIndices) {
-          void pool.preloadFull(visible[lIdx].fullUrl, keyInfo, protectedUrls).catch(() => {});
-        }
+        const triggerLookahead = (): void => {
+          void (async () => {
+            for (const lIdx of lookaheadIndices) {
+              if (lightboxIndex !== targetIndex) return;
+              await pool.preloadFull(visible[lIdx].fullUrl, keyInfo, protectedUrls).catch(() => {});
+            }
+          })();
+        };
 
         const cachedFull = pool.getCachedFull(photo.fullUrl);
         if (cachedFull) {
@@ -722,6 +981,7 @@ export async function renderClientAlbum(
           lbImg.src = cachedFull;
           lbImg.classList.remove('hidden', 'opacity-60');
           lbLoader.classList.add('hidden');
+          triggerLookahead();
           return;
         }
 
@@ -750,6 +1010,7 @@ export async function renderClientAlbum(
           lbImg.src = url;
           lbImg.classList.remove('hidden', 'opacity-60');
           lbLoader.classList.add('hidden');
+          triggerLookahead();
         } catch {
           if (lightboxIndex !== targetIndex) return;
           lbLoader.textContent = 'Nie udało się odszyfrować zdjęcia.';
@@ -798,17 +1059,42 @@ export async function renderClientAlbum(
         updateLbControls(photo, lightboxIndex);
       });
 
-      lbNoteInput.addEventListener('input', () => {
+      const saveLbNote = (showFeedback = false): void => {
         if (lightboxIndex === null) return;
         const photo = visible[lightboxIndex];
+        if (!selectedSet.has(photo.id)) return;
         const v = lbNoteInput.value.trim();
         if (v) notesById[photo.id] = v;
         else delete notesById[photo.id];
         persistDraft();
+        if (showFeedback) {
+          const span = lbNoteSaveBtn.querySelector('span');
+          if (span) {
+            span.textContent = 'Zapisano';
+            window.setTimeout(() => {
+              span.textContent = 'Zapisz';
+            }, 1200);
+          }
+          lbNoteInput.blur();
+        }
+      };
+
+      lbNoteInput.addEventListener('input', () => saveLbNote(false));
+      lbNoteInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          saveLbNote(true);
+        }
       });
+      lbNoteSaveBtn.addEventListener('click', () => saveLbNote(true));
 
       let touchStartX = 0;
       const lbStage = root.querySelector<HTMLElement>('#lb-stage');
+      lbStage?.addEventListener('click', (e) => {
+        if (e.target === lbStage || e.target === lbLoader) {
+          closeLightbox();
+        }
+      });
       lbStage?.addEventListener('touchstart', (e) => {
         touchStartX = e.changedTouches[0]?.screenX ?? 0;
       }, { passive: true });
@@ -836,7 +1122,6 @@ export async function renderClientAlbum(
       // Order form live persistence & validation
       const orderForm = root.querySelector<HTMLFormElement>('#client-order-form')!;
       const submitBtn = root.querySelector<HTMLButtonElement>('#order-submit-btn')!;
-      const valHint = root.querySelector<HTMLElement>('#validation-hint')!;
       const errBox = root.querySelector<HTMLElement>('#submit-error')!;
 
       const syncFormInputs = (): void => {
@@ -849,11 +1134,7 @@ export async function renderClientAlbum(
         draft.client.facebook = String(fd.get('facebook') ?? '');
         draft.client.notes = String(fd.get('notes') ?? '');
         persistDraft();
-
-        const check = isFormReady();
-        submitBtn.disabled = !check.ok || isSubmitting;
-        valHint.classList.toggle('hidden', check.ok);
-        if (!check.ok) valHint.textContent = `Aby wysłać: ${check.missing.join(', ')}.`;
+        syncOrderValidationUi();
       };
 
       orderForm.addEventListener('input', syncFormInputs);
@@ -1001,13 +1282,13 @@ function renderContactFooter(links: ContactLinks): string {
   if (entries.length === 0) return '';
 
   return `
-    <footer class="pt-6 border-t border-neutral-200 flex flex-wrap items-center justify-center gap-3 text-xs text-neutral-600">
+    <footer class="pt-6 border-t border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-center gap-3 text-xs text-neutral-600 dark:text-neutral-400">
       <span>Kontakt z fotografem:</span>
       ${entries
         .map(
           ([label, href]) => `
         <a href="${escHtml(href)}" target="_blank" rel="noopener noreferrer"
-          class="px-3 py-1.5 bg-white border border-neutral-300 rounded-lg hover:bg-neutral-100 inline-flex items-center gap-1">
+          class="px-3 py-1.5 bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 rounded-lg hover:bg-neutral-100 dark:hover:bg-neutral-800 inline-flex items-center gap-1">
           <span>${escHtml(label)}</span>
           ${icon('ExternalLink', 'w-3 h-3')}
         </a>`

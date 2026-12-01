@@ -10,14 +10,19 @@ export interface AuthMe {
   hasVaultKey: boolean;
 }
 
+export type AlbumSortMode = 'name_asc' | 'date_asc' | 'date_desc';
+
 export interface AdminAlbum {
   id: number;
   slug: string;
   internalName: string;
   publicTitle: string;
   encryptionKeyHash: string | null;
+  workerWrappedKey: string | null;
   hasPassword: boolean;
   isSensitive: boolean;
+  allowZipDownload: boolean;
+  sortMode?: AlbumSortMode;
   coverPhotoId: number | null;
   explicitCoverPhotoId: number | null;
   photoCount: number;
@@ -43,6 +48,8 @@ export interface PublicAlbumResponse {
     encryptionKeyHash: string | null;
     coverPhotoId: number | null;
     photoCount: number | null;
+    allowZipDownload?: boolean;
+    sortMode?: AlbumSortMode;
   };
   contactLinks: ContactLinks;
 }
@@ -57,6 +64,9 @@ export interface AdminPhoto {
   fileSizeThumb: number;
   takenAt: string | null;
   metaVersion: number;
+  aiStatus: 'pending' | 'processing' | 'done' | 'failed';
+  aiClaimedAt: string | null;
+  aiError: string | null;
   createdAt: string;
 }
 
@@ -125,6 +135,10 @@ export interface SettingsView {
   telegramBotToken: string;
   telegramChatId: string;
   litespeedInternalPrefix: string;
+  aiWorkerPublicKey: string;
+  aiWebhookUrl: string;
+  aiWebhookSecret: string;
+  aiDefaultQualityThreshold: number;
 }
 
 export interface DiagnosticsData {
@@ -261,14 +275,30 @@ export const api = {
 
   listAlbums: () => apiFetch<{ albums: AdminAlbum[] }>('/api/v1/albums'),
   getAlbum: (id: number) => apiFetch<{ album: AdminAlbum }>(`/api/v1/albums/${id}`),
-  createAlbum: (payload: { internalName?: string; publicTitle: string; password?: string | null; isSensitive?: boolean }) =>
+  createAlbum: (payload: {
+    internalName?: string;
+    publicTitle: string;
+    password?: string | null;
+    isSensitive?: boolean;
+    allowZipDownload?: boolean;
+    sortMode?: AlbumSortMode;
+  }) =>
     apiFetch<{ album: AdminAlbum }>('/api/v1/albums', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
   updateAlbum: (
     id: number,
-    payload: { internalName?: string; publicTitle?: string; password?: string | null; coverPhotoId?: number | null; isSensitive?: boolean }
+    payload: {
+      internalName?: string;
+      publicTitle?: string;
+      password?: string | null;
+      coverPhotoId?: number | null;
+      isSensitive?: boolean;
+      allowZipDownload?: boolean;
+      sortMode?: AlbumSortMode;
+      workerWrappedKey?: string | null;
+    }
   ) =>
     apiFetch<{ album: AdminAlbum }>(`/api/v1/albums/${id}`, {
       method: 'PATCH',
@@ -286,6 +316,19 @@ export const api = {
       method: 'POST',
       body: formData,
     }),
+  updatePhotoMeta: (
+    photoId: number,
+    payload: { encryptedMeta: string; aiStatus?: 'pending' | 'processing' | 'done' | 'failed'; aiError?: string | null }
+  ) =>
+    apiFetch<{ photo: AdminPhoto }>(`/api/v1/photos/${photoId}/meta`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  notifyWorker: (albumId: number) =>
+    apiFetch<{ albumId: number; pendingCount: number; webhook: { sent: boolean; statusCode: number | null; error: string | null } }>(
+      `/api/v1/albums/${albumId}/notify-worker`,
+      { method: 'POST', body: JSON.stringify({}) }
+    ),
   deletePhoto: (photoId: number) =>
     apiFetch<{ deleted: boolean }>(`/api/v1/photos/${photoId}`, {
       method: 'DELETE',

@@ -23,6 +23,10 @@ final class SettingsService
         'TELEGRAM_BOT_TOKEN' => '',
         'TELEGRAM_CHAT_ID' => '',
         'LITESPEED_INTERNAL_PREFIX' => '',
+        'AI_WORKER_PUBLIC_KEY' => '',
+        'AI_WEBHOOK_URL' => '',
+        'AI_WEBHOOK_SECRET' => '',
+        'AI_DEFAULT_QUALITY_THRESHOLD' => '0.45',
     ];
 
     public const array EDITABLE_KEYS = [
@@ -36,6 +40,10 @@ final class SettingsService
         'TELEGRAM_BOT_TOKEN',
         'TELEGRAM_CHAT_ID',
         'LITESPEED_INTERNAL_PREFIX',
+        'AI_WORKER_PUBLIC_KEY',
+        'AI_WEBHOOK_URL',
+        'AI_WEBHOOK_SECRET',
+        'AI_DEFAULT_QUALITY_THRESHOLD',
     ];
 
     public function __construct(private readonly Database $db)
@@ -63,7 +71,7 @@ final class SettingsService
     }
 
     /**
-     * @return array<string, string|bool>
+     * @return array<string, string|bool|float>
      */
     public function getPublicSettingsView(): array
     {
@@ -72,6 +80,9 @@ final class SettingsService
         foreach (self::EDITABLE_KEYS as $key) {
             if ($key === 'TELEGRAM_BOT_ENABLED') {
                 $view['telegramBotEnabled'] = ($all[$key] ?? '0') === '1';
+            } elseif ($key === 'AI_DEFAULT_QUALITY_THRESHOLD') {
+                $rawThreshold = (float) ($all[$key] ?? '0.45');
+                $view['aiDefaultQualityThreshold'] = max(0.0, min(1.0, $rawThreshold));
             } else {
                 $view[$this->toCamelKey($key)] = $all[$key] ?? '';
             }
@@ -280,6 +291,10 @@ final class SettingsService
             'TELEGRAM_BOT_TOKEN' => 'telegramBotToken',
             'TELEGRAM_CHAT_ID' => 'telegramChatId',
             'LITESPEED_INTERNAL_PREFIX' => 'litespeedInternalPrefix',
+            'AI_WORKER_PUBLIC_KEY' => 'aiWorkerPublicKey',
+            'AI_WEBHOOK_URL' => 'aiWebhookUrl',
+            'AI_WEBHOOK_SECRET' => 'aiWebhookSecret',
+            'AI_DEFAULT_QUALITY_THRESHOLD' => 'aiDefaultQualityThreshold',
             default => strtolower($key),
         };
     }

@@ -8,5 +8,11 @@
 /frontend/dist/
 /frontend/test-results/
 /frontend/playwright-report/
+/mcp/.venv/
+**/__pycache__/
+**/.pytest_cache/
+**/*.egg-info/
+/mcp/*.pem
+/mcp/keys_store.json
 .env
 *.tmp

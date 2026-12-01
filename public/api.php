@@ -25,6 +25,7 @@ use PhotoProofing\Services\PhotoStorage;
 use PhotoProofing\Services\SettingsService;
 use PhotoProofing\Services\TelegramService;
 use PhotoProofing\Services\ThumbBundleService;
+use PhotoProofing\Services\WebhookService;
 
 require_once __DIR__ . '/../src/autoload.php';
 
@@ -40,12 +41,13 @@ try {
     $storage = new PhotoStorage($config);
     $bundles = new ThumbBundleService($db, $storage);
     $telegram = new TelegramService($settings, $logger);
+    $webhook = new WebhookService($settings, $logger);
 
     $systemCtrl = new SystemController($config, $db, $settings, $guard, $logger);
     $authCtrl = new AuthController($db, $session, $rateLimiter, $settings, $logger);
     $tokenCtrl = new ApiTokenController($guard, $tokenAuth, $logger);
     $albumCtrl = new AlbumController($db, $guard, $session, $storage, $settings, $logger);
-    $photoCtrl = new PhotoController($config, $db, $guard, $session, $storage, $bundles, $settings, $logger);
+    $photoCtrl = new PhotoController($config, $db, $guard, $session, $storage, $bundles, $settings, $logger, $webhook);
     $vaultCtrl = new VaultController($db, $guard, $session);
     $selectionCtrl = new SelectionController($db, $guard, $session, $rateLimiter, $logger, $telegram);
     $settingsCtrl = new SettingsController($config, $db, $guard, $session, $settings, $logger);
@@ -81,6 +83,9 @@ try {
     $router->add('GET', '/api/v1/albums/{id}/thumb-bundles/{hash}', [$photoCtrl, 'adminThumbBundle']);
     $router->add('PATCH', '/api/v1/photos/{id}/meta', [$photoCtrl, 'updateMeta']);
     $router->add('DELETE', '/api/v1/photos/{id}', [$photoCtrl, 'deleteSingle']);
+    $router->add('GET', '/api/v1/ai/queue', [$photoCtrl, 'aiQueue']);
+    $router->add('POST', '/api/v1/ai/queue/claim', [$photoCtrl, 'aiClaim']);
+    $router->add('POST', '/api/v1/albums/{id}/notify-worker', [$photoCtrl, 'notifyWorker']);
 
     // Key Vault (Admin Session Only)
     $router->add('GET', '/api/v1/vault', [$vaultCtrl, 'index']);

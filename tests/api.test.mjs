@@ -702,7 +702,100 @@ test('Photo Proofing v2 REST API end-to-end suite', async (t) => {
     assert.equal((await bundleRes.arrayBuffer()).byteLength, 0);
   });
 
-  await t.test('11. Admin login rate limiting lockout & PHP unit checks (Telegram HTML chunking + Contact links)', async () => {
+  await t.test('11. AI Worker settings, wrapped key, AI queue, claim, webhook & meta update', async () => {
+    const fakePem = '-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0Z3VS5JJcds3xfn/ygWe\n-----END PUBLIC KEY-----';
+    const updAiSettings = await admin.request('PUT', '/api/v1/settings', {
+      json: {
+        galleryTitle: 'Studio AI Test',
+        aiWorkerPublicKey: fakePem,
+        aiWebhookUrl: 'http://127.0.0.1:1/nonexistent-webhook',
+        aiWebhookSecret: 'secret-hmac-key',
+        aiDefaultQualityThreshold: 0.52,
+      },
+    });
+    assert.equal(updAiSettings.status, 200);
+    assert.equal(updAiSettings.data.settings.aiWorkerPublicKey, fakePem);
+    assert.equal(updAiSettings.data.settings.aiDefaultQualityThreshold, 0.52);
+
+    const wrappedKeyB64 = Buffer.from('wrapped-key-payload-for-worker').toString('base64');
+    const aiAlbumRes = await admin.request('POST', '/api/v1/albums', {
+      json: {
+        publicTitle: 'AI Queue Album',
+        encryptionKeyHash: keyA.hash,
+        workerWrappedKey: wrappedKeyB64,
+      },
+    });
+    assert.equal(aiAlbumRes.status, 201);
+    const aiAlbum = aiAlbumRes.data.album;
+    assert.equal(aiAlbum.workerWrappedKey, wrappedKeyB64);
+
+    const { form: upForm } = buildUploadForm(keyA, {
+      originalName: 'AI_001.JPG',
+      takenAt: null,
+      tags: [],
+      caption: '',
+      quality: null,
+      group: null,
+    });
+    const upRes = await admin.request('POST', `/api/v1/albums/${aiAlbum.id}/photos`, { formData: upForm });
+    assert.equal(upRes.status, 201);
+    assert.equal(upRes.data.photo.aiStatus, 'pending');
+    const aiPhotoId = upRes.data.photo.id;
+
+    const queueRes = await admin.request('GET', `/api/v1/ai/queue?album_id=${aiAlbum.id}`);
+    assert.equal(queueRes.status, 200);
+    assert.equal(queueRes.data.items.length, 1);
+    assert.equal(queueRes.data.items[0].photoId, aiPhotoId);
+    assert.equal(queueRes.data.items[0].workerWrappedKey, wrappedKeyB64);
+
+    const claimRes = await admin.request('POST', '/api/v1/ai/queue/claim', {
+      json: { albumId: aiAlbum.id, limit: 5 },
+    });
+    assert.equal(claimRes.status, 200);
+    assert.equal(claimRes.data.items.length, 1);
+    assert.equal(claimRes.data.items[0].aiStatus, 'processing');
+
+    const queueAfterClaim = await admin.request('GET', `/api/v1/ai/queue?album_id=${aiAlbum.id}`);
+    assert.equal(queueAfterClaim.status, 200);
+    assert.equal(queueAfterClaim.data.items.length, 0);
+
+    const doneMeta = makeEncryptedBlob(keyA.raw, Buffer.from(JSON.stringify({
+      originalName: 'AI_001.JPG',
+      takenAt: null,
+      tags: ['portret'],
+      caption: '',
+      quality: 0.35,
+      hidden: true,
+      aiReasons: ['low_sharpness'],
+      group: null,
+    }), 'utf8')).toString('base64');
+
+    const doneRes = await admin.request('PATCH', `/api/v1/photos/${aiPhotoId}/meta`, {
+      json: { encryptedMeta: doneMeta, aiStatus: 'done' },
+    });
+    assert.equal(doneRes.status, 200);
+    assert.equal(doneRes.data.photo.aiStatus, 'done');
+    assert.equal(doneRes.data.photo.aiClaimedAt, null);
+
+    const notifyRes = await admin.request('POST', `/api/v1/albums/${aiAlbum.id}/notify-worker`, {});
+    assert.equal(notifyRes.status, 200);
+    assert.equal(notifyRes.data.albumId, aiAlbum.id);
+    assert.equal(notifyRes.data.pendingCount, 0);
+    assert.equal(notifyRes.data.webhook.sent, false);
+
+    // Clear AI webhook URL so subsequent tests are unaffected
+    await admin.request('PUT', '/api/v1/settings', {
+      json: {
+        galleryTitle: 'Studio AI Test',
+        aiWorkerPublicKey: '',
+        aiWebhookUrl: '',
+        aiWebhookSecret: '',
+        aiDefaultQualityThreshold: 0.45,
+      },
+    });
+  });
+
+  await t.test('12. Admin login rate limiting lockout & PHP unit checks (Telegram HTML chunking + Contact links)', async () => {
     await admin.request('POST', '/api/v1/auth/logout', {});
     for (let i = 0; i < 5; i++) {
       const bad = await admin.request('POST', '/api/v1/auth/login', {
@@ -756,7 +849,7 @@ test('Photo Proofing v2 REST API end-to-end suite', async (t) => {
     assert.equal(out.trim(), 'PHP_UNIT_OK');
   });
 
-  await t.test('12. Zero PHP warnings/notices/errors in server stderr', () => {
+  await t.test('13. Zero PHP warnings/notices/errors in server stderr', () => {
     const phpAlerts = stderrOutput
       .split('\n')
       .filter((line) => /(PHP (Fatal|Warning|Notice|Deprecated|Parse error)|Uncaught)/i.test(line));

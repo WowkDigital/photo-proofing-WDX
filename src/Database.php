@@ -8,7 +8,7 @@ use PDO;
 
 final class Database
 {
-    private const int CURRENT_SCHEMA_VERSION = 2;
+    private const int CURRENT_SCHEMA_VERSION = 5;
 
     private PDO $pdo;
     private int $txDepth = 0;
@@ -96,7 +96,91 @@ final class Database
             if ($current < 2) {
                 $this->applyV2($pdo);
             }
+            if ($current < 3) {
+                $this->applyV3($pdo);
+            }
+            if ($current < 4) {
+                $this->applyV4($pdo);
+            }
+            if ($current < 5) {
+                $this->applyV5($pdo);
+            }
         });
+    }
+
+    private function applyV5(PDO $pdo): void
+    {
+        $albumCols = $pdo->query('PRAGMA table_info(albums)')->fetchAll();
+        $hasWrappedKey = false;
+        foreach ($albumCols as $col) {
+            if (($col['name'] ?? '') === 'worker_wrapped_key') {
+                $hasWrappedKey = true;
+                break;
+            }
+        }
+        if (!$hasWrappedKey) {
+            $pdo->exec('ALTER TABLE albums ADD COLUMN worker_wrapped_key TEXT NULL');
+        }
+
+        $photoCols = $pdo->query('PRAGMA table_info(photos)')->fetchAll();
+        $photoColNames = array_map(static fn (array $col): string => (string) ($col['name'] ?? ''), $photoCols);
+
+        if (!in_array('ai_status', $photoColNames, true)) {
+            $pdo->exec("ALTER TABLE photos ADD COLUMN ai_status TEXT NOT NULL DEFAULT 'pending'");
+        }
+        if (!in_array('ai_claimed_at', $photoColNames, true)) {
+            $pdo->exec('ALTER TABLE photos ADD COLUMN ai_claimed_at TEXT NULL');
+        }
+        if (!in_array('ai_error', $photoColNames, true)) {
+            $pdo->exec('ALTER TABLE photos ADD COLUMN ai_error TEXT NULL');
+        }
+
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_photos_ai_status ON photos(ai_status, id)');
+
+        $stmt = $pdo->prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)');
+        $stmt->execute([5, $this->nowUtc()]);
+
+        $pdo->exec('PRAGMA user_version = 5;');
+    }
+
+    private function applyV4(PDO $pdo): void
+    {
+        $cols = $pdo->query('PRAGMA table_info(albums)')->fetchAll();
+        $hasSortMode = false;
+        foreach ($cols as $col) {
+            if (($col['name'] ?? '') === 'sort_mode') {
+                $hasSortMode = true;
+                break;
+            }
+        }
+        if (!$hasSortMode) {
+            $pdo->exec("ALTER TABLE albums ADD COLUMN sort_mode TEXT NOT NULL DEFAULT 'name_asc'");
+        }
+
+        $stmt = $pdo->prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)');
+        $stmt->execute([4, $this->nowUtc()]);
+
+        $pdo->exec('PRAGMA user_version = 4;');
+    }
+
+    private function applyV3(PDO $pdo): void
+    {
+        $cols = $pdo->query('PRAGMA table_info(albums)')->fetchAll();
+        $hasAllowZip = false;
+        foreach ($cols as $col) {
+            if (($col['name'] ?? '') === 'allow_zip_download') {
+                $hasAllowZip = true;
+                break;
+            }
+        }
+        if (!$hasAllowZip) {
+            $pdo->exec('ALTER TABLE albums ADD COLUMN allow_zip_download INTEGER NOT NULL DEFAULT 0');
+        }
+
+        $stmt = $pdo->prepare('INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)');
+        $stmt->execute([3, $this->nowUtc()]);
+
+        $pdo->exec('PRAGMA user_version = 3;');
     }
 
     private function applyV2(PDO $pdo): void

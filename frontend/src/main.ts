@@ -1,4 +1,6 @@
 import './style.css';
+import { initTheme, toggleTheme } from './lib/theme';
+import { mountAppFooter } from './lib/footer';
 import { ensureAdminShell } from './views/AdminLayout';
 import { renderAdminAlbums } from './views/AdminAlbumsView';
 import { renderAdminAlbumDetail } from './views/AdminAlbumDetailView';
@@ -16,10 +18,13 @@ const appRoot: HTMLElement = appRootEl;
 
 let activeCleanup: (() => void) | null = null;
 
+let lastRouteKey = window.location.pathname + window.location.search;
+
 function navigate(target: string): void {
   if (target !== window.location.pathname + window.location.search + window.location.hash) {
     window.history.pushState(null, '', target);
   }
+  lastRouteKey = window.location.pathname + window.location.search;
   void renderRoute();
 }
 
@@ -82,7 +87,13 @@ async function renderRoute(): Promise<void> {
 }
 
 document.addEventListener('click', (e) => {
-  const anchor = (e.target as HTMLElement | null)?.closest<HTMLAnchorElement>('a[data-nav]');
+  const target = e.target as HTMLElement | null;
+  if (target?.closest('[data-theme-toggle]')) {
+    toggleTheme();
+    mountAppFooter();
+    return;
+  }
+  const anchor = target?.closest<HTMLAnchorElement>('a[data-nav]');
   if (!anchor) return;
   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
@@ -90,7 +101,12 @@ document.addEventListener('click', (e) => {
 });
 
 window.addEventListener('popstate', () => {
+  const nextRouteKey = window.location.pathname + window.location.search;
+  if (nextRouteKey === lastRouteKey) return;
+  lastRouteKey = nextRouteKey;
   void renderRoute();
 });
 
+initTheme();
+mountAppFooter();
 void renderRoute();

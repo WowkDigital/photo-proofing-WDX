@@ -16,9 +16,12 @@ use PhotoProofing\Services\AuditLogger;
 use PhotoProofing\Services\PhotoStorage;
 use PhotoProofing\Services\SettingsService;
 use PhotoProofing\Services\ThumbBundleService;
+use PhotoProofing\Services\WebhookService;
 
 final class PhotoController
 {
+    private const array ALLOWED_AI_STATUSES = ['pending', 'processing', 'done', 'failed'];
+
     public function __construct(
         private readonly Config $config,
         private readonly Database $db,
@@ -27,7 +30,8 @@ final class PhotoController
         private readonly PhotoStorage $storage,
         private readonly ThumbBundleService $bundles,
         private readonly SettingsService $settings,
-        private readonly AuditLogger $logger
+        private readonly AuditLogger $logger,
+        private readonly WebhookService $webhook
     ) {
     }
 
@@ -44,7 +48,7 @@ final class PhotoController
         }
 
         $stmt = $this->db->pdo()->prepare(
-            'SELECT id, album_id, storage_name, encrypted_meta, sort_order, file_size_full, file_size_thumb, taken_at, meta_version, created_at
+            'SELECT id, album_id, storage_name, encrypted_meta, sort_order, file_size_full, file_size_thumb, taken_at, meta_version, ai_status, ai_claimed_at, ai_error, created_at
              FROM photos WHERE album_id = ? ORDER BY sort_order ASC, id ASC'
         );
         $stmt->execute([$albumId]);
@@ -113,6 +117,12 @@ final class PhotoController
             $sortOrder = $parsedSort;
         }
 
+        $aiStatusRaw = $request->postField('ai_status');
+        $aiStatus = ($aiStatusRaw !== null && trim($aiStatusRaw) !== '') ? trim($aiStatusRaw) : 'pending';
+        if (!in_array($aiStatus, ['pending', 'done'], true)) {
+            throw new ApiException(400, 'INVALID_AI_STATUS', 'Parametr ai_status przy uploadzie musi mieć wartość pending lub done.');
+        }
+
         $storageName = $this->storage->generateStorageName();
         $storedSlug = null;
 
@@ -126,6 +136,7 @@ final class PhotoController
                 $encryptedMeta,
                 $sortOrder,
                 $takenAt,
+                $aiStatus,
                 &$storedSlug
             ): array {
                 $stmtAlbum = $pdo->prepare('SELECT id, slug, encryption_key_hash FROM albums WHERE id = ?');
@@ -162,8 +173,8 @@ final class PhotoController
                 $storedSlug = $albumSlug;
 
                 $ins = $pdo->prepare(
-                    'INSERT INTO photos (album_id, storage_name, encrypted_meta, sort_order, file_size_full, file_size_thumb, taken_at, meta_version, created_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)'
+                    'INSERT INTO photos (album_id, storage_name, encrypted_meta, sort_order, file_size_full, file_size_thumb, taken_at, meta_version, ai_status, created_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)'
                 );
                 $ins->execute([
                     $albumId,
@@ -173,12 +184,13 @@ final class PhotoController
                     $sizes['fullSize'],
                     $sizes['thumbSize'],
                     $takenAt,
+                    $aiStatus,
                     $now,
                 ]);
 
                 $photoId = (int) $pdo->lastInsertId();
                 $sel = $pdo->prepare(
-                    'SELECT id, album_id, storage_name, encrypted_meta, sort_order, file_size_full, file_size_thumb, taken_at, meta_version, created_at
+                    'SELECT id, album_id, storage_name, encrypted_meta, sort_order, file_size_full, file_size_thumb, taken_at, meta_version, ai_status, ai_claimed_at, ai_error, created_at
                      FROM photos WHERE id = ?'
                 );
                 $sel->execute([$photoId]);
@@ -230,6 +242,30 @@ final class PhotoController
             $values[] = $takenAt === '' ? null : $takenAt;
         }
 
+        if (array_key_exists('aiStatus', $body)) {
+            $nextAiStatus = trim(Request::scalarString($body, 'aiStatus'));
+            if (!in_array($nextAiStatus, self::ALLOWED_AI_STATUSES, true)) {
+                throw new ApiException(400, 'INVALID_AI_STATUS', 'Dozwolone statusy aiStatus: pending, processing, done, failed.');
+            }
+            $updates[] = 'ai_status = ?';
+            $values[] = $nextAiStatus;
+            if ($nextAiStatus !== 'processing') {
+                $updates[] = 'ai_claimed_at = NULL';
+            }
+            if ($nextAiStatus === 'done' && !array_key_exists('aiError', $body)) {
+                $updates[] = 'ai_error = NULL';
+            }
+        }
+
+        if (array_key_exists('aiError', $body)) {
+            $aiError = $body['aiError'] === null ? null : trim(Request::scalarString($body, 'aiError'));
+            if ($aiError !== null && mb_strlen($aiError, 'UTF-8') > 1000) {
+                throw new ApiException(400, 'INVALID_AI_ERROR', 'Komunikat aiError może mieć maksymalnie 1000 znaków.');
+            }
+            $updates[] = 'ai_error = ?';
+            $values[] = ($aiError === null || $aiError === '') ? null : $aiError;
+        }
+
         $values[] = $photoId;
 
         $sql = 'UPDATE photos SET ' . implode(', ', $updates) . ' WHERE id = ?';
@@ -241,7 +277,7 @@ final class PhotoController
         }
 
         $sel = $this->db->pdo()->prepare(
-            'SELECT id, album_id, storage_name, encrypted_meta, sort_order, file_size_full, file_size_thumb, taken_at, meta_version, created_at
+            'SELECT id, album_id, storage_name, encrypted_meta, sort_order, file_size_full, file_size_thumb, taken_at, meta_version, ai_status, ai_claimed_at, ai_error, created_at
              FROM photos WHERE id = ?'
         );
         $sel->execute([$photoId]);
@@ -385,6 +421,169 @@ final class PhotoController
         }
 
         return $this->serveThumbBundle($slug, $hash, $request);
+    }
+
+    public function aiQueue(Request $request): Response
+    {
+        $this->guard->requireAdminOrToken($request, 'photos:read');
+
+        $limitRaw = $request->queryParam('limit', '50') ?? '50';
+        $limit = filter_var($limitRaw, FILTER_VALIDATE_INT);
+        if (!is_int($limit) || $limit < 1 || $limit > 200) {
+            throw new ApiException(400, 'INVALID_LIMIT', 'Parametr limit musi być liczbą całkowitą z zakresu 1–200.');
+        }
+
+        $albumIdParam = $request->queryParam('album_id');
+        $albumId = null;
+        if ($albumIdParam !== null && $albumIdParam !== '') {
+            $albumId = $this->parseId($albumIdParam, 'album');
+        }
+
+        $staleCutoff = gmdate('Y-m-d\TH:i:s\Z', time() - 900);
+        $where = "(p.ai_status = 'pending' OR (p.ai_status = 'processing' AND p.ai_claimed_at IS NOT NULL AND p.ai_claimed_at <= ?))";
+        $args = [$staleCutoff];
+        if ($albumId !== null) {
+            $where .= ' AND p.album_id = ?';
+            $args[] = $albumId;
+        }
+        $args[] = $limit;
+
+        $sql = <<<SQL
+            SELECT
+                p.id AS photo_id,
+                p.album_id,
+                a.slug AS album_slug,
+                p.storage_name,
+                p.encrypted_meta,
+                a.encryption_key_hash,
+                a.worker_wrapped_key,
+                p.ai_status,
+                p.meta_version
+            FROM photos p
+            JOIN albums a ON a.id = p.album_id
+            WHERE $where
+            ORDER BY p.id ASC
+            LIMIT ?
+        SQL;
+
+        $stmt = $this->db->pdo()->prepare($sql);
+        $stmt->execute($args);
+        $rows = $stmt->fetchAll();
+
+        return Response::json([
+            'items' => array_map([$this, 'formatAiQueueItem'], $rows),
+        ]);
+    }
+
+    public function aiClaim(Request $request): Response
+    {
+        $this->guard->requireAdminOrToken($request, 'photos:write');
+        $body = $request->json();
+
+        $limit = 10;
+        if (array_key_exists('limit', $body)) {
+            $parsed = filter_var($body['limit'], FILTER_VALIDATE_INT);
+            if (!is_int($parsed) || $parsed < 1 || $parsed > 50) {
+                throw new ApiException(400, 'INVALID_LIMIT', 'Parametr limit musi być liczbą całkowitą z zakresu 1–50.');
+            }
+            $limit = $parsed;
+        }
+
+        $albumId = null;
+        if (array_key_exists('albumId', $body) && $body['albumId'] !== null && $body['albumId'] !== '') {
+            $parsedAlbum = filter_var($body['albumId'], FILTER_VALIDATE_INT);
+            if (!is_int($parsedAlbum) || $parsedAlbum <= 0) {
+                throw new ApiException(400, 'INVALID_ID', 'Nieprawidłowe ID (album).');
+            }
+            $albumId = $parsedAlbum;
+        }
+
+        $now = $this->db->nowUtc();
+        $staleCutoff = gmdate('Y-m-d\TH:i:s\Z', time() - 900);
+
+        $claimedRows = $this->db->transaction(function (PDO $pdo) use ($limit, $albumId, $now, $staleCutoff): array {
+            $where = "(p.ai_status = 'pending' OR (p.ai_status = 'processing' AND p.ai_claimed_at IS NOT NULL AND p.ai_claimed_at <= ?))";
+            $args = [$staleCutoff];
+            if ($albumId !== null) {
+                $where .= ' AND p.album_id = ?';
+                $args[] = $albumId;
+            }
+            $args[] = $limit;
+
+            $sql = <<<SQL
+                SELECT
+                    p.id AS photo_id,
+                    p.album_id,
+                    a.slug AS album_slug,
+                    p.storage_name,
+                    p.encrypted_meta,
+                    a.encryption_key_hash,
+                    a.worker_wrapped_key,
+                    p.ai_status,
+                    p.meta_version
+                FROM photos p
+                JOIN albums a ON a.id = p.album_id
+                WHERE $where
+                ORDER BY p.id ASC
+                LIMIT ?
+            SQL;
+
+            $stmt = $pdo->prepare($sql);
+            $stmt->execute($args);
+            $rows = $stmt->fetchAll();
+
+            if ($rows === []) {
+                return [];
+            }
+
+            $ids = array_map(static fn (array $r): int => (int) $r['photo_id'], $rows);
+            $placeholders = implode(', ', array_fill(0, count($ids), '?'));
+            $upd = $pdo->prepare("UPDATE photos SET ai_status = 'processing', ai_claimed_at = ? WHERE id IN ($placeholders)");
+            $upd->execute([$now, ...$ids]);
+
+            foreach ($rows as &$r) {
+                $r['ai_status'] = 'processing';
+            }
+            unset($r);
+
+            return $rows;
+        });
+
+        return Response::json([
+            'items' => array_map([$this, 'formatAiQueueItem'], $claimedRows),
+        ]);
+    }
+
+    public function notifyWorker(Request $request, array $params): Response
+    {
+        $auth = $this->guard->requireAdminOrToken($request, 'photos:write');
+        $albumId = $this->parseId($params['id'] ?? '', 'album');
+
+        $stmt = $this->db->pdo()->prepare('SELECT id, slug FROM albums WHERE id = ?');
+        $stmt->execute([$albumId]);
+        $album = $stmt->fetch();
+        if (!$album) {
+            throw new ApiException(404, 'ALBUM_NOT_FOUND', 'Album nie istnieje.');
+        }
+
+        $cntStmt = $this->db->pdo()->prepare("SELECT COUNT(*) FROM photos WHERE album_id = ? AND ai_status = 'pending'");
+        $cntStmt->execute([$albumId]);
+        $pendingCount = (int) $cntStmt->fetchColumn();
+
+        $result = $this->webhook->notifyAlbumPhotosReady($albumId, (string) $album['slug'], $pendingCount);
+
+        $this->logger->log('info', 'Powiadomiono workera AI o albumie', $auth['actor'], [
+            'albumId' => $albumId,
+            'pendingCount' => $pendingCount,
+            'sent' => $result['sent'],
+            'statusCode' => $result['statusCode'],
+        ], $request->ip());
+
+        return Response::json([
+            'albumId' => $albumId,
+            'pendingCount' => $pendingCount,
+            'webhook' => $result,
+        ]);
     }
 
     public function publicList(Request $request, array $params): Response
@@ -559,7 +758,25 @@ final class PhotoController
             'fileSizeThumb' => (int) $row['file_size_thumb'],
             'takenAt' => $row['taken_at'],
             'metaVersion' => (int) $row['meta_version'],
+            'aiStatus' => (string) ($row['ai_status'] ?? 'pending'),
+            'aiClaimedAt' => $row['ai_claimed_at'] ?? null,
+            'aiError' => $row['ai_error'] ?? null,
             'createdAt' => (string) $row['created_at'],
+        ];
+    }
+
+    private function formatAiQueueItem(array $row): array
+    {
+        return [
+            'photoId' => (int) $row['photo_id'],
+            'albumId' => (int) $row['album_id'],
+            'albumSlug' => (string) $row['album_slug'],
+            'storageName' => (string) $row['storage_name'],
+            'encryptedMeta' => (string) $row['encrypted_meta'],
+            'encryptionKeyHash' => $row['encryption_key_hash'],
+            'workerWrappedKey' => $row['worker_wrapped_key'] ?? null,
+            'aiStatus' => (string) ($row['ai_status'] ?? 'pending'),
+            'metaVersion' => (int) $row['meta_version'],
         ];
     }
 
